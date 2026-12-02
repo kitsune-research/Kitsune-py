@@ -10,6 +10,8 @@ jobs:
   audit-engine:
     name: Test & Audit (Py ${{ matrix.python-version }} on ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
     strategy:
       fail-fast: false
       matrix:
