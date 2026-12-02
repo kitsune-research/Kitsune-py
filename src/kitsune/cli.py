@@ -9,13 +9,13 @@ Implements:
 
 Architect: Tamamo-no-Mae (kitsune-research core)
 """
+from __future__ import annotations
 
 import sys
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from __future__ import annotations
 
 import json
 import os
