@@ -26,9 +26,9 @@ Based on the foundational research paper:
 Kitsune is designed for resource-constrained network edge devices (e.g., IoT gateways, industrial SCADA perimeters, embedded routers) requiring real-time, online anomaly detection without external GPU offloading or manual label curation.
 
 This modernized repository addresses structural limitations of the legacy academic release:
-* **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`features/`, `model/`, `engine.py`, `metrics.py`, `threshold.py`, `cli.py`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
+* **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
 * **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735) and pinned runtime (`.python-version` on `3.12`), eliminating dependency drift across Linux and Windows.
-* **Zero-Friction CLI Suite:** Native subcommands powered by Typer and Rich for continuous streaming execution (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
+* **Zero-Friction CLI & Module Entrypoints:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for continuous streaming execution (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
 * **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from 681.91 down to 0.9595).
 * **State-Exhaustion DoS Resilience (NDSS Sec. VI):** Amortized `O(1)` pruning within `src/kitsune/features/afterimage.py` (`incStatDB`) to purge stale flow states (`w_i < epsilon`), bounding memory footprint under spoofed IP floods.
 * **Analytical Dynamic Thresholding:** Parametric baseline fitting (`3-sigma` and log-normal `tau = exp(mu_log + alpha * sigma_log)` in `src/kitsune/threshold.py`) replacing brittle empirical maximums, neutralizing SGD initial convergence artifacts.
@@ -51,6 +51,7 @@ Kitsune processes unlabelled packet streams in constant time and memory `O(1)` t
 Kitsune-py/
 ├── src/kitsune/
 │   ├── __init__.py            # Public package interface (Kitsune, __version__)
+│   ├── __main__.py            # Module execution entrypoint (python -m kitsune)
 │   ├── cli.py                 # Unified CLI entrypoint (kitsune demo, run, eval)
 │   ├── engine.py              # Core streaming orchestrator
 │   ├── metrics.py             # NDSS 2018 forensic metrics (AUC, EER, TPR@FPR)
@@ -107,10 +108,13 @@ cd Kitsune-py
 # Synchronize exact locked dependencies and install kitsune-nids in editable mode
 uv sync --locked
 
-# Verify test suite and unified CLI
+# Verify test suite and CLI / module entrypoints
 uv run pytest -v tests/
 uv run kitsune --help
+uv run python -m kitsune --help
 ```
+
+*(Active development mirror: `https://github.com/paradiselord-dev/Kitsune-py.git`)*
 
 ### Alternative: Standard `pip` Editable Install
 
@@ -133,7 +137,7 @@ pip install -e .
 
 ## Command Line Interface (CLI)
 
-The unified CLI (`kitsune.cli:main`) provides dedicated subcommands for production analysis, demos, and benchmark evaluation:
+The unified CLI (`kitsune.cli:main`, also invocable via `python -m kitsune`) provides dedicated subcommands for production analysis, demos, and benchmark evaluation:
 
 ### 1. Interactive Demonstration (`kitsune demo`)
 Executes an end-to-end unsupervised pipeline over the canonical Mirai botnet evaluation capture, fits the decision boundary, and renders an anomaly score plot:
@@ -191,9 +195,10 @@ Executed over an isolated Layer-2 virtual bus (`veth-inj` <-> `veth-nids` at `5,
 
 *\*Suricata decoded `762,701` / `764,137` frames (`0.19%` kernel drops) and emitted `4,533` generic L2/L4 decoder alerts (`4,380` `Ethertype unknown`, `148` `UDPv4 invalid checksum`, `5` `STREAM 3way handshake`), triggering **zero** Mirai-specific malware or Telnet brute-force signatures.*
 
-Reproduce the cross-engine correlation audit locally:
+Reproduce the full-trace trajectory and cross-engine correlation audit locally:
 
 ```bash
+uv run kitsune run --input mirai.pcap.tsv --limit 0 --out docs/mirai_full_scores.csv
 uv run python scripts/cross_benchmark_eval.py
 ```
 
@@ -210,6 +215,14 @@ uv run python scripts/cross_benchmark_eval.py
 
 > **Forensic Audit Trace:** The machine-readable evaluation report is tracked in [`docs/forensic_report_canonical.json`](docs/forensic_report_canonical.json).
 
+### 3. Full-Trace Streaming Validation on `LAB-LNX-02` (`mirai.pcap.tsv`, `764,136` Packets)
+
+Executed end-to-end in continuous streaming mode (`FM_grace = 2,000`, `AD_grace = 5,000`, `m <= 10` yielding `k = 14` sub-autoencoders, `290.2 pkt/s` sustained throughput):
+* **Bounded Peak Residue:** `Max RMSE = 0.7904` | `Median exec-mode RMSE = 0.6521`.
+* **Analytical Thresholds (calibrated over benign `exec-mode` window `7,000..85,381`):** `tau_lognorm = 0.271600` (`567,415` alerts / `74.94%`) and `tau_3sigma = 0.152767` (`569,470` alerts / `75.21%`).
+
+![Kitsune NIDS Full Mirai RMSE Trajectory](docs/mirai_full_rmse.png)
+
 ### Forensic Phase Analysis & Kinematics
 * **Temporal Transition Boundary (`t = 52.00 min`):** Conforme a la Tabla III de NDSS 2018, los primeros 52 minutos constituyen el tráfico benigno de reposo de los 9 dispositivos IoT. Dicho instante temporal se cruza de manera determinista en el **paquete 85.381**.
 * **Aislamiento de la Máquina Infectada (`192.168.2.108`):** Durante el ataque activo, los 8 dispositivos restantes mantienen comunicaciones legítimas concurrentes. Al aislar los flujos de la cámara infectada, el AUC escala de forma rigurosa al **0.8614**, con un equilibrio EER óptimo en `tau = 0.3040`.
@@ -225,7 +238,7 @@ The automated test suite covers incremental statistics, correlation clustering, 
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
 ```
 
-All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5` and `uv sync --locked`:
+All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help` and `python -m kitsune --help`):
 * **Operating Systems:** Ubuntu 24.04, Windows Latest.
 * **Python Runtimes:** 3.10, 3.11, 3.12.
 

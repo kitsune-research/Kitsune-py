@@ -2,7 +2,7 @@ name: Kitsune NIDS Core CI
 
 on:
   push:
-    branches: [ main, master, refactor/src-layout ]
+    branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
 
@@ -42,3 +42,8 @@ jobs:
 
       - name: Execute Deterministic Pytest Suite
         run: uv run pytest -v --cov=kitsune tests/
+
+      - name: Verify CLI & Module Entrypoints
+        run: |
+          uv run kitsune --help
+          uv run python -m kitsune --help
