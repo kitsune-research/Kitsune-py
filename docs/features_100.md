@@ -100,7 +100,6 @@ Mediante *clustering* jerárquico aglomerativo, agrupa las características alta
 
 ## 6. Índice Canónico Completo (`00 – 99`)
 
-<!-- AUTO-GENERATED-FEATURES-TABLE-START -->
 | Índice | Nombre canónico (`NetStat`) | Contexto de flujo | Horizonte temporal | Estadística |
 | :---: | :--- | :--- | :--- | :--- |
 | `00` | `MI_dir_5_weight` | L2/L3 Origen (`SrcMAC-IP`) | 5 | `weight` |
@@ -203,4 +202,3 @@ Mediante *clustering* jerárquico aglomerativo, agrupa las características alta
 | `97` | `HpHp_0.01_magnitude_0_1` | Socket L4 (`SrcIP:Port` ↔ `DstIP:Port`) | 0.01 | `magnitude_0_1` |
 | `98` | `HpHp_0.01_covariance_0_1` | Socket L4 (`SrcIP:Port` ↔ `DstIP:Port`) | 0.01 | `covariance_0_1` |
 | `99` | `HpHp_0.01_pcc_0_1` | Socket L4 (`SrcIP:Port` ↔ `DstIP:Port`) | 0.01 | `pcc_0_1` |
-<!-- AUTO-GENERATED-FEATURES-TABLE-END -->
