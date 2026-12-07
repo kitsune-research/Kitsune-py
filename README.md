@@ -66,8 +66,8 @@ Kitsune-py/
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
 ├── tests/                     # Deterministic unit & invariant test suite
-├── scripts/                   # Cross-engine benchmarks & reproducibility harnesses
-├── docs/                      # Canonical architecture memos & GRD/EQF-7 corpus
+├── scripts/                   # Cross-engine benchmarks, verify_span.sh & prep_injector.sh
+├── docs/                      # Architecture memos, GRD/EQF-7 corpus & SPAN validation
 ├── pyproject.toml             # PEP 621 / PEP 735 build & dependency specification
 └── uv.lock                    # Cross-platform deterministic dependency lockfile
 ```
@@ -92,6 +92,7 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`ARCH-02`: Especificación Formal de Arquitectura y Diseño](docs/DOC-GRD-KITSUNE-ARCH-02.md): Formulación matemática de tuplas estadísticas continuas, decaimiento exponencial `d_lambda(t) = 2^(-lambda * dt)`, clustering incremental corClust y reducción cuadrática.
 * [`BENCH-03`: Evaluación Empírica y Confrontación Arquitectónica (Kitsune vs. Suricata)](docs/DOC-GRD-KITSUNE-BENCH-03.md): Validación empírica sobre las 764.137 tramas de Mirai Botnet en bus virtual L2 frente a Suricata 8.0.8 (53.495 reglas ET Open), matriz de confusión y huella de memoria RSS.
 * [`PROD-04`: Guía de Despliegue en Producción y Gobernanza BCP](docs/DOC-GRD-KITSUNE-PROD-04.md): Patrones de ingesta pasiva fuera de banda (SPAN, TAP físico y VPC Mirroring), integración SIEM en formato CEF/JSON, mitigación de baseline poisoning y plantillas de servicio.
+* [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
 
 ---
 
@@ -228,6 +229,19 @@ Executed end-to-end in continuous streaming mode (`FM_grace = 2,000`, `AD_grace 
 * **Aislamiento de la Máquina Infectada (`192.168.2.108`):** Durante el ataque activo, los 8 dispositivos restantes mantienen comunicaciones legítimas concurrentes. Al aislar los flujos de la cámara infectada, el AUC escala de forma rigurosa al **0.8614**, con un equilibrio EER óptimo en `tau = 0.3040`.
 * **Alineación con la Figura 9 de NDSS 2018:** Con `m = 10`, Kitsune reporta en el paper una tasa `TPR @ FPR=0 = 9.4 x 10^-5` sobre la captura de Mirai. En una ventana acotada de 10.555 paquetes de escaneo temprano, dicha probabilidad representa menos de 1 detección, coincidiendo con el 0.00% empírico observado al fijar falsa alarma cero absoluto.
 
+### 4. Hardware Port Mirroring (SPAN) 3-Node Physical Validation (`0 TX`)
+
+Validated over a physical 3-node out-of-band testbed (`LAB-ATK-01` -> **FortiGate 30E `sw0`** `lan2 -> lan4` -> `LAB-LNX-02` `enp3s0`). Full report: [`docs/physical_span_testbed.md`](docs/physical_span_testbed.md).
+
+| Physical Audit & Fidelity Metric | Empirical Result | Operational Significance |
+| :--- | :---: | :--- |
+| **Passive L2 Silence (`TX delta` on `enp3s0`)** | **`0 packets`** | Zero network footprint (`PROMISC=ON`, no IP stack) |
+| **Kernel Ring Buffer Integrity** | **`0 packets dropped`** | Lossless capture across 60,114 stress & 30,156 Mirai frames |
+| **Deterministic SYN Flood Separation** | **`+119.1%` mean RMSE** | Benign floor `0.1633` (`0.00%` FP at `tau_3sigma = 0.8126`) -> `0.3579` |
+| **1:1 Temporal Fidelity vs. Offline Mirai (`15k` RX)** | **`r = 0.7175` (`MAE = 0.1486`)** | Reproduces offline anomaly trajectory across physical ASIC |
+
+![Physical SPAN Testbed Validation](docs/physical_span_validation.png)
+
 ---
 
 ## Testing & CI Pipeline
@@ -237,6 +251,8 @@ The automated test suite covers incremental statistics, correlation clustering, 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
 ```
+
+Physical SPAN hardware audit scripts: [`scripts/verify_span.sh`](scripts/verify_span.sh) (sensor L2 verification) and [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup).
 
 All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help` and `python -m kitsune --help`):
 * **Operating Systems:** Ubuntu 24.04, Windows Latest.
