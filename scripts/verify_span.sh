@@ -3,18 +3,18 @@ set -euo pipefail
 
 IFACE="${1:-enp3s0}"
 
-echo "[*] Configurando $IFACE como sensor pasivo SPAN..."
-sudo ip link set "$IFACE" up
-sudo ip addr flush dev "$IFACE"
-sudo sysctl -w net.ipv6.conf."$IFACE".disable_ipv6=1 >/dev/null
-sudo ip link set "$IFACE" promisc on
+echo "=== Auditoria de Sonda Pasiva SPAN ($IFACE) ==="
+ip -d link show "$IFACE" | grep -E "state|promiscuity"
+if ip -4 -br addr show "$IFACE" | grep -qE "[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"; then
+    echo "[ERROR] $IFACE tiene una direccion IPv4 asignada. Debe operar sin IP."
+    exit 1
+fi
+if ip -6 -br addr show "$IFACE" | grep -qE "[0-9a-fA-F]+:"; then
+    echo "[AVISO] $IFACE tiene direcciones IPv6 activas. Deshabilitando IPv6 en enlace..."
+    sudo sysctl -w "net.ipv6.conf.${IFACE}.disable_ipv6=1" >/dev/null
+fi
 
-for feat in gro lro tso gso; do
-  sudo ethtool -K "$IFACE" "$feat" off 2>/dev/null || true
-done
-
-STATE=$(ip -br link show "$IFACE" | awk '{print $2}')
-PROMISC=$(ip -d link show "$IFACE" | grep -q "PROMISC" && echo "ON" || echo "OFF")
-IPS=$(ip -4 -br addr show "$IFACE" | awk '{print $3}')
-
-echo "[+] $IFACE -> Estado: $STATE | PROMISC=$PROMISC | IPs asignadas=${IPS:-0}"
+sudo ip link set "$IFACE" promisc on up
+TX_COUNT=$(cat "/sys/class/net/${IFACE}/statistics/tx_packets")
+RX_COUNT=$(cat "/sys/class/net/${IFACE}/statistics/rx_packets")
+echo "[OK] $IFACE en modo PROMISC=ON | IP=Ninguna | RX=$RX_COUNT | TX=$TX_COUNT"
