@@ -12,6 +12,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
+      NO_COLOR: "1"
+      TERM: "dumb"
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +49,7 @@ jobs:
 
       - name: Verify CLI & Module Entrypoints
         run: |
-          NO_COLOR=1 TERM=dumb uv run kitsune --help
-          NO_COLOR=1 TERM=dumb uv run python -m kitsune --help
-          NO_COLOR=1 TERM=dumb uv run kitsune live --help
+          uv run kitsune --help
+          uv run python -m kitsune --help
+          uv run kitsune live --help
           uv run python -m kitsune --help
