@@ -23,13 +23,14 @@ Based on the foundational research paper:
 
 ## Purpose & Positioning
 
-Kitsune is designed for resource-constrained network edge devices (e.g., IoT gateways, industrial SCADA perimeters, embedded routers) requiring real-time, online anomaly detection without external GPU offloading or manual label curation.
+Kitsune is designed for resource-constrained network edge devices (e.g., IoT gateways, industrial OT/SCADA perimeters, embedded routers) requiring real-time, online anomaly detection without external GPU offloading, DPI signatures, or manual label curation.
 
 This modernized repository addresses structural limitations of the legacy academic release:
 * **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
-* **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735) and pinned runtime (`.python-version` on `3.12`), eliminating dependency drift across Linux and Windows.
-* **Zero-Friction CLI & Module Entrypoints:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for continuous streaming execution (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
-* **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from 681.91 down to 0.9595).
+* **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735), pinned local runtime (`.python-version` on `3.11`), and CI verification across Python `3.10`–`3.12` on Linux and Windows.
+* **Zero-Friction CLI & Live Passive Sensor:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for live L2 `AF_PACKET` SPAN ingestion (`kitsune live`), offline streaming (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
+* **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/live.py`):** Direct Linux `AF_PACKET` raw Ethernet ingestion (supporting 802.1Q VLAN tags, IPv4, ARP, and raw L2 fallback) with kernel `PACKET_STATISTICS` drop telemetry, `0 TX` passive silence audits, and streaming NDJSON/CSV export.
+* **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from `681.91` down to `0.9595`).
 * **State-Exhaustion DoS Resilience (NDSS Sec. VI):** Amortized `O(1)` pruning within `src/kitsune/features/afterimage.py` (`incStatDB`) to purge stale flow states (`w_i < epsilon`), bounding memory footprint under spoofed IP floods.
 * **Analytical Dynamic Thresholding:** Parametric baseline fitting (`3-sigma` and log-normal `tau = exp(mu_log + alpha * sigma_log)` in `src/kitsune/threshold.py`) replacing brittle empirical maximums, neutralizing SGD initial convergence artifacts.
 * **NDSS 2018 Forensic Metrics Engine:** Built-in evaluation module (`src/kitsune/metrics.py` and `scripts/cross_benchmark_eval.py`) providing ROC AUC, Equal Error Rate (EER), and True Positive Rate (TPR) / False Negative Rate (FNR) constrained at ultra-low False Positive Rates (`FPR <= 0.001`) strictly in execution mode (`--skip-grace`).
@@ -40,7 +41,7 @@ This modernized repository addresses structural limitations of the legacy academ
 
 Kitsune processes unlabelled packet streams in constant time and memory `O(1)` through four sequential stages:
 
-1. **Feature Extractor (`src/kitsune/features/`):** 100 continuous 1D/2D statistics across 5 damped windows (`lambda`: 100ms to 1min). Damped decay factor: `d_lambda(t) = 2^(-lambda * dt)`. `O(1)` state-pruning for memory exhaustion defense (NDSS Sec. VI).
+1. **Feature Extractor (`src/kitsune/features/`):** 100 continuous 1D/2D statistics across 5 damped windows (`lambda`: 100ms to 1min). Damped decay factor: `d_lambda(t) = 2^(-lambda * dt)`. `O(1)` state-pruning for memory exhaustion defense (NDSS Sec. VI), fed by either offline traces (`extractor.py`) or live Linux `AF_PACKET` sockets (`live.py`).
 2. **Feature Mapper (`src/kitsune/model/corclust.py`):** Incremental correlation distance clustering: `D_ij = 1 - (C_ij / sqrt(c_rs^(i) * c_rs^(j)))`. Dendrogram partitioned to bound sub-autoencoder size to `max_ae` (`m <= 10`).
 3. **Ensemble Layer (`src/kitsune/model/kitnet.py` L1):** `k` independent 3-layer autoencoders (compression ratio `beta = 0.75`). 1-pass online SGD training (`max_iter = 1`) over benign traffic. Min-max normalization defensively saturated in `[-1.0, 2.0]`.
 4. **Output Layer (`KitNET` L2) & Forensic Thresholding:** Single integrator autoencoder scoring non-linear relationships across subspace RMSEs. Analytical dynamic threshold calibration over benign execution floor.
@@ -52,22 +53,23 @@ Kitsune-py/
 ├── src/kitsune/
 │   ├── __init__.py            # Public package interface (Kitsune, __version__)
 │   ├── __main__.py            # Module execution entrypoint (python -m kitsune)
-│   ├── cli.py                 # Unified CLI entrypoint (kitsune demo, run, eval)
+│   ├── cli.py                 # Unified CLI entrypoint (kitsune demo, run, eval, live)
 │   ├── engine.py              # Core streaming orchestrator
 │   ├── metrics.py             # NDSS 2018 forensic metrics (AUC, EER, TPR@FPR)
 │   ├── threshold.py           # Log-normal & 3-sigma baseline boundary calibration
 │   ├── features/
 │   │   ├── afterimage.py      # Damped incremental statistics & O(1) state pruning
-│   │   ├── extractor.py       # Packet parser & R^100 feature vector builder
+│   │   ├── extractor.py       # Offline packet parser & R^100 feature vector builder
+│   │   ├── live.py            # Pure-Python Linux AF_PACKET L2 sensor & kernel drop telemetry
 │   │   └── netstat.py         # MAC/IP/Socket channel state tracker
 │   └── model/
 │       ├── corclust.py        # Incremental Pearson correlation clustering (m <= 10)
 │       ├── da.py              # 3-layer denoising autoencoder with bounded clipping
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
-├── tests/                     # Deterministic unit & invariant test suite
-├── scripts/                   # Cross-engine benchmarks, verify_span.sh & prep_injector.sh
-├── docs/                      # Architecture memos, GRD/EQF-7 corpus & SPAN validation
+├── tests/                     # 23 deterministic unit, live-capture & portability tests
+├── scripts/                   # Cross-engine benchmarks, SPAN audit & OT Modbus/TCP tools
+├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
 ├── pyproject.toml             # PEP 621 / PEP 735 build & dependency specification
 └── uv.lock                    # Cross-platform deterministic dependency lockfile
 ```
@@ -84,8 +86,8 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 ## Documentation & Architecture Guides
 
 ### Canonical Release Specifications (v0.4.0 Engineering Baseline)
-* [Technical Memorandum: Engine Architecture v0.4.0 (docs/TECH_MEMO_v0.4.0_ARCHITECTURE.md)](docs/TECH_MEMO_v0.4.0_ARCHITECTURE.md): Canonical memorandum formalizing AfterImage `O(1)` damped moments, `R^100` topology, KitNET agglomerative clustering (`m <= 10`), `O(k^2)` asymptotic complexity proof, and state-exhaustion pruning.
-* [Memorando Técnico: Arquitectura del Motor v0.4.0 (docs/TECH_MEMO_v0.4.0_ARCHITECTURE_ES.md)](docs/TECH_MEMO_v0.4.0_ARCHITECTURE_ES.md): Especificación canónica en español con deducciones matemáticas íntegras y mecanismos de defensa frente a saturación de estado.
+* [Technical Memorandum: Engine Architecture v0.4.0 (`docs/TECH_MEMO_v0.4.0_ARCHITECTURE.md`)](docs/TECH_MEMO_v0.4.0_ARCHITECTURE.md): Canonical memorandum formalizing AfterImage `O(1)` damped moments, `R^100` topology, KitNET agglomerative clustering (`m <= 10`), `O(k^2)` asymptotic complexity proof, and state-exhaustion pruning.
+* [Memorando Técnico: Arquitectura del Motor v0.4.0 (`docs/TECH_MEMO_v0.4.0_ARCHITECTURE_ES.md`)](docs/TECH_MEMO_v0.4.0_ARCHITECTURE_ES.md): Especificación canónica en español con deducciones matemáticas íntegras y mecanismos de defensa frente a saturación de estado.
 
 ### Core Engineering Specifications (Corpus Técnico GRD / EQF 7)
 * [`PED-01`: Manual Pedagógico Interno y Guía de Taller](docs/DOC-GRD-KITSUNE-PED-01.md): Deconstrucción de física de colas en el Edge, modelos mecánicos de AfterImage (`O(1)`) y KitNET (`O(k^2)`), calibración analítica y banco de evaluación para Blue Teams y SOC.
@@ -93,7 +95,7 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`BENCH-03`: Evaluación Empírica y Confrontación Arquitectónica (Kitsune vs. Suricata)](docs/DOC-GRD-KITSUNE-BENCH-03.md): Validación empírica sobre las 764.137 tramas de Mirai Botnet en bus virtual L2 frente a Suricata 8.0.8 (53.495 reglas ET Open), matriz de confusión y huella de memoria RSS.
 * [`PROD-04`: Guía de Despliegue en Producción y Gobernanza BCP](docs/DOC-GRD-KITSUNE-PROD-04.md): Patrones de ingesta pasiva fuera de banda (SPAN, TAP físico y VPC Mirroring), integración SIEM en formato CEF/JSON, mitigación de baseline poisoning y plantillas de servicio.
 * [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
-- **[Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md)** — Ingesta pasiva `AF_PACKET` (`0 drops`, `0 TX`), detección Modbus/TCP intrusa (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación HMI (`AUC = 0.9975`).
+* [`OT-06`: Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md): Ingesta pasiva en vivo por `AF_PACKET` (`0 drops`, `0 TX`), detección de intrusión Modbus/TCP (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación MAC/IP de HMI (`AUC = 0.9975`).
 
 ---
 
@@ -139,7 +141,7 @@ pip install -e .
 
 ## Command Line Interface (CLI)
 
-The unified CLI (`kitsune.cli:main`, also invocable via `python -m kitsune`) provides dedicated subcommands for production analysis, demos, and benchmark evaluation:
+The unified CLI (`kitsune.cli:main`, also invocable via `python -m kitsune`) provides four subcommands for interactive demos, offline streaming, forensic evaluation, and live passive SPAN monitoring:
 
 ### 1. Interactive Demonstration (`kitsune demo`)
 Executes an end-to-end unsupervised pipeline over the canonical Mirai botnet evaluation capture, fits the decision boundary, and renders an anomaly score plot:
@@ -179,15 +181,42 @@ uv run kitsune eval -s scores.csv -l labels.csv -g 2000 -j docs/forensic_report_
 | `-g, --skip-grace` | `int` | `2000` | Packets to exclude from evaluation (`FM_grace` + `AD_grace`) |
 | `-j, --json` | `Path` | `None` | Optional destination path to export structured JSON metrics |
 
+### 4. Live Passive SPAN Sensor (`kitsune live`)
+Attaches directly to a Linux passive SPAN/TAP interface via raw `AF_PACKET` sockets (zero intermediate PCAP, `O(1)` memory), performs online log-normal threshold calibration, audits `TX Delta` / kernel `PACKET_STATISTICS` drops, and streams structured telemetry or alerts:
+
+```bash
+sudo .venv/bin/kitsune live \
+  --interface enp3s0 \
+  --fm-grace 500 \
+  --ad-grace 1500 \
+  --calib-pkts 1500 \
+  --burn-in 200 \
+  --format ndjson \
+  --out /tmp/live_span_telemetry.ndjson
+```
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `-i, --interface` | `str` | *Required* | Passive SPAN network interface (e.g., `enp3s0`). Requires Linux `AF_PACKET` (`root` or `CAP_NET_RAW`) |
+| `-n, --limit` | `int` | `0` | Maximum packets to process (`0` = stream continuously until `Ctrl+C`) |
+| `-o, --out` | `Path` | `None` | Optional output file for streaming telemetry/alerts (`ndjson` or `csv`) |
+| `-f, --format` | `str` | `ndjson` | Output serialization format: `ndjson` or `csv` |
+| `--alerts-only` | `bool` | `False` | Write only packets exceeding calibrated threshold `tau` (24/7 sensor mode) |
+| `--fm-grace` | `int` | `1000` | Feature Mapper clustering grace window (`corClust`) |
+| `--ad-grace` | `int` | `2000` | Anomaly Detector baseline training grace window (`KitNET` SGD) |
+| `--calib-pkts` | `int` | `1000` | Post-grace benign packets used to fit log-normal cutoff `tau` (ignored if `--tau` is set) |
+| `--burn-in` | `int` | `200` | Initial calibration samples discarded to skip SGD convergence transients |
+| `--k-risk` | `float` | `3.0902` | Log-normal tail multiplier `k` (`3.0902` targets `FPR <= 10^-3`) |
+| `--tau` | `float` | `None` | Optional fixed RMSE alert threshold (skips automatic calibration) |
+| `-m, --max-ae` | `int` | `10` | `corClust` maximum subspace dimension bound (`m <= 10`) |
+
 ---
 
-## Empirical Benchmarks: Mirai Botnet Detection (NDSS 2018 Sec. V)
-
-Evaluated against the canonical **Mirai Botnet** IoT dataset (`764,137` L2–L4 frames, `118.9` minutes duration) captured on a live multi-device IoT surveillance network.
+## Empirical Benchmarks: Mirai Botnet & Live OT/SCADA Detection
 
 ### 1. Full-Trace Head-to-Head Confrontation: Kitsune NIDS vs. Suricata 8.0.8 (`764,137` Frames)
 
-Executed over an isolated Layer-2 virtual bus (`veth-inj` <-> `veth-nids` at `5,000 pps`, hardware offloading disabled) comparing unsupervised online learning (`k = 16` autoencoders, `m <= 10`, `R^100`) against **Suricata 8.0.8** loaded with `53,495` active **Emerging Threats Open** rules (`AF_PACKET`). Full forensic report: [`docs/DOC-GRD-KITSUNE-BENCH-03.md`](docs/DOC-GRD-KITSUNE-BENCH-03.md).
+Evaluated against the canonical **Mirai Botnet** IoT dataset (`764,137` L2–L4 frames, `118.9` minutes duration) over an isolated Layer-2 virtual bus (`veth-inj` <-> `veth-nids` at `5,000 pps`, hardware offloading disabled), comparing unsupervised online learning (`k = 16` autoencoders, `m <= 10`, `R^100`) against **Suricata 8.0.8** loaded with `53,495` active **Emerging Threats Open** rules (`AF_PACKET`). Full forensic report: [`docs/DOC-GRD-KITSUNE-BENCH-03.md`](docs/DOC-GRD-KITSUNE-BENCH-03.md).
 
 | Engine / Operating Point | Paradigm & Knowledge Base | TPR (Detection) | FPR (False Alarms) | Resident Memory (RSS) |
 | :--- | :--- | :---: | :---: | :---: |
@@ -226,13 +255,13 @@ Executed end-to-end in continuous streaming mode (`FM_grace = 2,000`, `AD_grace 
 ![Kitsune NIDS Full Mirai RMSE Trajectory](docs/mirai_full_rmse.png)
 
 ### Forensic Phase Analysis & Kinematics
-* **Temporal Transition Boundary (`t = 52.00 min`):** Conforme a la Tabla III de NDSS 2018, los primeros 52 minutos constituyen el tráfico benigno de reposo de los 9 dispositivos IoT. Dicho instante temporal se cruza de manera determinista en el **paquete 85.381**.
-* **Aislamiento de la Máquina Infectada (`192.168.2.108`):** Durante el ataque activo, los 8 dispositivos restantes mantienen comunicaciones legítimas concurrentes. Al aislar los flujos de la cámara infectada, el AUC escala de forma rigurosa al **0.8614**, con un equilibrio EER óptimo en `tau = 0.3040`.
-* **Alineación con la Figura 9 de NDSS 2018:** Con `m = 10`, Kitsune reporta en el paper una tasa `TPR @ FPR=0 = 9.4 x 10^-5` sobre la captura de Mirai. En una ventana acotada de 10.555 paquetes de escaneo temprano, dicha probabilidad representa menos de 1 detección, coincidiendo con el 0.00% empírico observado al fijar falsa alarma cero absoluto.
+* **Temporal Transition Boundary (`t = 52.00 min`):** Consistent with NDSS 2018 Table III, the first 52 minutes capture idle benign traffic across all 9 IoT devices, crossing deterministically into the Mirai scanning phase at **packet 85,381**.
+* **Infected Host Isolation (`192.168.2.108`):** During the active attack, the remaining 8 IoT devices continue legitimate background communication. Isolating the compromised camera flows raises AUC cleanly to **0.8614**, with optimal EER equilibrium at `tau = 0.3040`.
+* **NDSS 2018 Figure 9 Alignment:** With `m = 10`, the paper reports `TPR @ FPR=0 = 9.4 x 10^-5` on Mirai. Over a bounded early-scan window of `10,555` attack frames, that probability corresponds to fewer than 1 detection, matching the empirical `0.00%` observed at strict zero false alarm.
 
 ### 4. Hardware Port Mirroring (SPAN) 3-Node Physical Validation (`0 TX`)
 
-Validated over a physical 3-node out-of-band testbed (`LAB-ATK-01` -> **FortiGate 30E `sw0`** `lan2 -> lan4` -> `LAB-LNX-02` `enp3s0`). Full report: [`docs/physical_span_testbed.md`](docs/physical_span_testbed.md).
+Validated over a physical 3-node out-of-band testbed (`LAB-ATK-01` -> **FortiGate 30E `sw0`** `lan2 -> lan4`, `span-direction rx` -> `LAB-LNX-02` `enp3s0`). Full report: [`docs/physical_span_testbed.md`](docs/physical_span_testbed.md).
 
 | Physical Audit & Fidelity Metric | Empirical Result | Operational Significance |
 | :--- | :---: | :--- |
@@ -243,19 +272,35 @@ Validated over a physical 3-node out-of-band testbed (`LAB-ATK-01` -> **FortiGat
 
 ![Physical SPAN Testbed Validation](docs/physical_span_validation.png)
 
+### 5. Live `AF_PACKET` SPAN Sensor & OT/SCADA Modbus/TCP Benchmarks (`kitsune live`)
+
+Validated live on `enp3s0` (`PROMISC=ON`, no IP, `span-direction rx`) without intermediate PCAP files against benign IoT traffic (`mirai.pcap`) and two industrial **Modbus/TCP (port 502)** scenarios (rogue station writes and constant-cadence HMI MAC/IP/port spoofing). Full report: [`docs/live_span_ot_benchmark.md`](docs/live_span_ot_benchmark.md).
+
+| Live Hardware Scenario (`kitsune live`) | Frames | Kernel RX / Drops | `TX Delta` | Calibrated `tau` | FPR (Benign) | TPR (Attack) | SNR (Med / Peak) | NDSS 2018 ROC (`EXEC_MONITOR`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1. Mirai Live Baseline** (`1,000 pkt/s`) | 15,000 | `16,325 / 0` | `0 pkts` | `0.9197` | **`0.000%`** (`0` FP) | N/A | Peak `0.7055 < tau` | Zero false alarms |
+| **2. Modbus/TCP Rogue Node** (`10.10.1.99 -> PLC`) | 6,000 | `0 drops` | `0 pkts` | `0.9507` | **`0.000%`** (`0/1,028`) | **`99.86%`** (`+3` pkts onset) | `2.09x` / `2.21x` | **`AUC = 1.0000`**, `EER = 0.0000`, `TPR@FPR=0 = 100.00%` |
+| **3. Modbus/TCP Stealth Spoofing** (HMI `10.10.1.5`) | 6,000 | `6,000 / 0` | `0 pkts` | `0.5278` | `15.30%`* | **`100.00%`** direct writes (`294/294`) | `2.76x` / `2.78x` | **`AUC = 0.9975`**, `EER = 0.0060`, `TPR@FPR=0 = 99.39%` |
+
+*\*Scenario 3 isolates the physical boundary of signatureless behavioral detection under identical MAC, IP, TCP source port, and `500 pkt/s` cadence; the `157` Phase 1 alerts reflect transient scheduling drift against an overly tight synthetic calibration (`sigma_log = 0.1312`), while the benign ceiling (`0.6338`) and attack floor (`1.2039`) remain cleanly separated (`AUC = 0.9975`).*
+
+![Live SPAN & OT/SCADA Validation](docs/live_span_ot_validation.png)
+
 ---
 
 ## Testing & CI Pipeline
 
-The automated test suite covers incremental statistics, correlation clustering, stochastic autoencoder training, log-normal calibration, memory pruning, and forensic metrics:
+The automated test suite (`23` deterministic tests) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration, memory pruning, forensic metrics, live L2/802.1Q packet parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
 ```
 
-Physical SPAN hardware audit scripts: [`scripts/verify_span.sh`](scripts/verify_span.sh) (sensor L2 verification) and [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup).
+Field validation and OT/SCADA scripts under `scripts/`:
+* **SPAN Hardware Audit:** [`scripts/verify_span.sh`](scripts/verify_span.sh) (passive L2 sensor check) and [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup).
+* **OT/SCADA Modbus/TCP Benchmarks:** [`scripts/ot_modbus_injector.py`](scripts/ot_modbus_injector.py), [`scripts/ot_modbus_stealth_injector.py`](scripts/ot_modbus_stealth_injector.py), [`scripts/audit_ot_modbus.py`](scripts/audit_ot_modbus.py), [`scripts/audit_ot_stealth.py`](scripts/audit_ot_stealth.py), and [`scripts/plot_live_span_ot.py`](scripts/plot_live_span_ot.py).
 
-All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help` and `python -m kitsune --help`):
+All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help`, `python -m kitsune --help`, and `kitsune live --help`):
 * **Operating Systems:** Ubuntu 24.04, Windows Latest.
 * **Python Runtimes:** 3.10, 3.11, 3.12.
 
