@@ -47,5 +47,7 @@ jobs:
 
       - name: Verify CLI & Module Entrypoints
         run: |
-          uv run kitsune --help
+          NO_COLOR=1 TERM=dumb uv run kitsune --help
+          NO_COLOR=1 TERM=dumb uv run python -m kitsune --help
+          NO_COLOR=1 TERM=dumb uv run kitsune live --help
           uv run python -m kitsune --help

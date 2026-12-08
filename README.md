@@ -1,4 +1,4 @@
-# Kitsune NIDS (v0.4.0)
+# Kitsune NIDS (v0.5.0)
 ### Unsupervised Online Network Intrusion Detection via Ensembles of Autoencoders
 
 [![Kitsune NIDS Core CI](https://github.com/kitsune-research/Kitsune-py/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kitsune-research/Kitsune-py/actions/workflows/ci.yml)

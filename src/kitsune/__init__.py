@@ -2,5 +2,5 @@
 
 from kitsune.engine import Kitsune
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = ["Kitsune", "__version__"]
