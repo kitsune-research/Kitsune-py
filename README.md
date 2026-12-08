@@ -93,6 +93,7 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`BENCH-03`: Evaluación Empírica y Confrontación Arquitectónica (Kitsune vs. Suricata)](docs/DOC-GRD-KITSUNE-BENCH-03.md): Validación empírica sobre las 764.137 tramas de Mirai Botnet en bus virtual L2 frente a Suricata 8.0.8 (53.495 reglas ET Open), matriz de confusión y huella de memoria RSS.
 * [`PROD-04`: Guía de Despliegue en Producción y Gobernanza BCP](docs/DOC-GRD-KITSUNE-PROD-04.md): Patrones de ingesta pasiva fuera de banda (SPAN, TAP físico y VPC Mirroring), integración SIEM en formato CEF/JSON, mitigación de baseline poisoning y plantillas de servicio.
 * [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
+- **[Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md)** — Ingesta pasiva `AF_PACKET` (`0 drops`, `0 TX`), detección Modbus/TCP intrusa (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación HMI (`AUC = 0.9975`).
 
 ---
 

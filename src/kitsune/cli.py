@@ -561,6 +561,318 @@ def eval_command(
         console.print(f"\n[green][✓] Forensic benchmark JSON exported to:[/green] [cyan]{out_json.resolve()}[/cyan]")
 
 
+
+# =====================================================================
+# SUBCOMANDO: kitsune live
+# =====================================================================
+@app.command(name="live")
+def live_command(
+    interface: str = typer.Option(
+        ...,
+        "--interface",
+        "-i",
+        help="Passive SPAN network interface (e.g. 'enp3s0'). Requires Linux AF_PACKET.",
+    ),
+    limit: int = typer.Option(
+        0,
+        "--limit",
+        "-n",
+        help="Maximum packets to process (0 = stream continuously until Ctrl+C).",
+    ),
+    out_file: Optional[Path] = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Optional output file for streaming telemetry/alerts (NDJSON or CSV).",
+    ),
+    out_format: str = typer.Option(
+        "ndjson",
+        "--format",
+        "-f",
+        help="Output serialisation format: 'ndjson' or 'csv'.",
+    ),
+    alerts_only: bool = typer.Option(
+        False,
+        "--alerts-only",
+        help="Write only packets exceeding calibrated threshold tau (24/7 sensor mode).",
+    ),
+    fm_grace: int = typer.Option(
+        1000,
+        "--fm-grace",
+        help="Feature Mapper clustering grace window (packets for corClust).",
+    ),
+    ad_grace: int = typer.Option(
+        2000,
+        "--ad-grace",
+        help="Anomaly Detector baseline training grace window (packets for KitNET SGD).",
+    ),
+    calib_pkts: int = typer.Option(
+        1000,
+        "--calib-pkts",
+        help="Post-grace benign packets used to fit log-normal cutoff tau (ignored if --tau set).",
+    ),
+    burn_in: int = typer.Option(
+        200,
+        "--burn-in",
+        help="Initial calibration samples discarded to skip SGD convergence transients.",
+    ),
+    k_risk: float = typer.Option(
+        3.0902,
+        "--k-risk",
+        help="Log-normal tail multiplier k (3.0902 => FPR <= 10^-3).",
+    ),
+    tau_override: Optional[float] = typer.Option(
+        None,
+        "--tau",
+        help="Optional fixed RMSE alert threshold (skips automatic log-normal calibration).",
+    ),
+    max_ae: int = typer.Option(
+        10,
+        "--max-ae",
+        "-m",
+        help="corClust maximum subspace dimension bound (m <= 10).",
+    ),
+) -> None:
+    """
+    Live passive SPAN network sensor via Linux AF_PACKET (zero intermediate PCAP, O(1) memory).
+    """
+    import signal
+
+    from kitsune.features.live import (
+        AFPacketCapture,
+        LiveKitsune,
+        read_interface_tx_packets,
+    )
+    from kitsune.threshold import (
+        calculate_lognormal_threshold,
+        fit_lognormal_baseline,
+    )
+
+    out_format = out_format.lower().strip()
+    if out_format not in {"csv", "ndjson"}:
+        console.print("[red][!] Invalid format. Must be either 'ndjson' or 'csv'.[/red]")
+        raise typer.Exit(code=1)
+
+    if tau_override is None and calib_pkts <= burn_in:
+        console.print("[red][!] Error: --calib-pkts must be strictly greater than --burn-in.[/red]")
+        raise typer.Exit(code=1)
+
+    total_grace = fm_grace + ad_grace
+    tx_before = read_interface_tx_packets(interface)
+
+    console.print(
+        Panel.fit(
+            f"[bold white]🦊 Kitsune NIDS: Live Passive SPAN Sensor[/bold white]\n"
+            f"[dim]Interface: {interface} | Capture: AF_PACKET | Mode: {'Alerts Only' if alerts_only else 'Full Telemetry'}[/dim]",
+            border_style="green",
+        )
+    )
+    console.print(f"[dim]• Grace Windows   :[/dim] FM={fm_grace:,} | AD={ad_grace:,} | Total={total_grace:,} pkts")
+    if tau_override is not None:
+        console.print(f"[dim]• Alert Threshold :[/dim] [cyan]Fixed tau = {tau_override:.4f}[/cyan]")
+    else:
+        console.print(
+            f"[dim]• Auto-Threshold  :[/dim] [cyan]Log-normal fit over {calib_pkts:,} post-grace pkts "
+            f"(burn-in={burn_in}, k={k_risk})[/cyan]"
+        )
+    console.print(f"[dim]• Packet Cap      :[/dim] [cyan]{'Continuous (Ctrl+C to stop)' if limit <= 0 else f'{limit:,} pkts'}[/cyan]\n")
+
+    engine = LiveKitsune(
+        max_autoencoder_size=max_ae,
+        FM_grace_period=fm_grace,
+        AD_grace_period=ad_grace,
+    )
+
+    f_out = None
+    if out_file is not None:
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        f_out = open(out_file, "w", encoding="utf-8")
+        if out_format == "csv":
+            f_out.write("packet_idx,timestamp,src_ip,src_proto,dst_ip,dst_proto,frame_len,rmse,alert\n")
+
+    stop_requested = False
+
+    def _handle_signal(signum, frame) -> None:
+        nonlocal stop_requested
+        stop_requested = True
+
+    prev_sigint = signal.signal(signal.SIGINT, _handle_signal)
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_signal)
+
+    tau: Optional[float] = tau_override
+    mu_log: Optional[float] = None
+    sigma_log: Optional[float] = None
+    calib_buffer: list[float] = []
+
+    count = 0
+    alert_count = 0
+    max_rmse = 0.0
+    last_rmse = 0.0
+    kernel_pkts = 0
+    kernel_drops = 0
+    start_time = time.perf_counter()
+
+    try:
+        with AFPacketCapture(interface=interface) as cap:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                TextColumn("• Pkts: [bold cyan]{task.fields[ingested]}[/bold cyan]"),
+                TextColumn("• Phase: [bold blue]{task.fields[phase]}[/bold blue]"),
+                TextColumn("• RMSE: [bold yellow]{task.fields[rmse]:.4f}[/bold yellow]"),
+                TextColumn("• Alerts: [bold red]{task.fields[alerts]}[/bold red]"),
+                TextColumn("• [bold magenta]{task.fields[fps]:.1f}[/bold magenta] pkt/s"),
+                TimeElapsedColumn(),
+                console=console,
+            ) as progress:
+                task = progress.add_task(
+                    f"Listening on {interface}...",
+                    total=limit if limit > 0 else None,
+                    ingested=0,
+                    phase="FM_GRACE",
+                    rmse=0.0,
+                    alerts=0,
+                    fps=0.0,
+                )
+
+                for raw_frame, ts in cap.packets():
+                    if stop_requested:
+                        break
+                    if not raw_frame:
+                        continue
+
+                    result = engine.process_frame(raw_frame, ts)
+                    if result is None:
+                        continue
+
+                    rmse, pkt = result
+                    count += 1
+                    last_rmse = rmse
+                    if count > total_grace and rmse > max_rmse:
+                        max_rmse = rmse
+
+                    if count <= fm_grace:
+                        phase = "FM_GRACE"
+                    elif count <= total_grace:
+                        phase = "AD_GRACE"
+                    elif tau is None:
+                        phase = "CALIBRATING"
+                        calib_buffer.append(rmse)
+                        if len(calib_buffer) >= calib_pkts:
+                            mu_log, sigma_log = fit_lognormal_baseline(
+                                np.array(calib_buffer, dtype=np.float64),
+                                burn_in=burn_in,
+                            )
+                            tau = calculate_lognormal_threshold(mu_log, sigma_log, k=k_risk)
+                            calib_buffer.clear()  # Preserve O(1) memory bound
+                            progress.console.print(
+                                f"[green][✓] Log-normal baseline calibrated at pkt #{count:,}:[/green] "
+                                f"mu_log={mu_log:.4f}, sigma_log={sigma_log:.4f} -> [bold red]tau={tau:.4f}[/bold red]"
+                            )
+                            phase = "EXEC_MONITOR"
+                    else:
+                        phase = "EXEC_MONITOR"
+
+                    is_alert = bool(tau is not None and count > total_grace and rmse > tau)
+                    if is_alert:
+                        alert_count += 1
+
+                    if f_out is not None and (not alerts_only or is_alert):
+                        if out_format == "csv":
+                            f_out.write(
+                                f"{count},{pkt.timestamp:.6f},{pkt.src_ip},{pkt.src_proto},"
+                                f"{pkt.dst_ip},{pkt.dst_proto},{pkt.frame_len},{rmse:.6f},{int(is_alert)}\n"
+                            )
+                        else:
+                            f_out.write(
+                                json.dumps(
+                                    {
+                                        "packet_idx": count,
+                                        "timestamp": pkt.timestamp,
+                                        "src_mac": pkt.src_mac,
+                                        "dst_mac": pkt.dst_mac,
+                                        "src_ip": pkt.src_ip,
+                                        "src_proto": pkt.src_proto,
+                                        "dst_ip": pkt.dst_ip,
+                                        "dst_proto": pkt.dst_proto,
+                                        "frame_len": pkt.frame_len,
+                                        "rmse": rmse,
+                                        "tau": tau,
+                                        "alert": is_alert,
+                                        "phase": phase,
+                                    }
+                                )
+                                + "\n"
+                            )
+
+                    if count % 250 == 0 or count == 1 or is_alert:
+                        elapsed = time.perf_counter() - start_time
+                        fps = count / elapsed if elapsed > 0 else 0.0
+                        progress.update(
+                            task,
+                            completed=count if limit > 0 else None,
+                            ingested=count,
+                            phase=phase,
+                            rmse=rmse,
+                            alerts=alert_count,
+                            fps=fps,
+                        )
+
+                    if limit > 0 and count >= limit:
+                        break
+
+                kernel_pkts, kernel_drops = cap.get_kernel_stats()
+                elapsed_final = time.perf_counter() - start_time
+                fps_final = count / elapsed_final if elapsed_final > 0 else 0.0
+                progress.update(
+                    task,
+                    completed=count if limit > 0 else None,
+                    ingested=count,
+                    phase="STOPPED",
+                    rmse=last_rmse,
+                    alerts=alert_count,
+                    fps=fps_final,
+                )
+    except PermissionError:
+        console.print(
+            f"[red][!] Permission denied opening AF_PACKET on '{interface}'.[/red] "
+            "Run with root privileges (e.g., 'sudo .venv/bin/kitsune live -i ...') or grant CAP_NET_RAW."
+        )
+        raise typer.Exit(code=1)
+    except (OSError, RuntimeError) as err:
+        console.print(f"[red][!] Live capture error on '{interface}': {err}[/red]")
+        raise typer.Exit(code=1)
+    finally:
+        signal.signal(signal.SIGINT, prev_sigint)
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        if f_out is not None:
+            f_out.close()
+
+    tx_after = read_interface_tx_packets(interface)
+    tx_delta = (
+        f"{tx_after - tx_before}"
+        if (tx_before is not None and tx_after is not None)
+        else "N/A"
+    )
+    elapsed_total = time.perf_counter() - start_time
+    final_fps = count / elapsed_total if elapsed_total > 0 else 0.0
+
+    summary = Table(title=f"Kitsune Live SPAN Telemetry ({interface})", border_style="green")
+    summary.add_column("Metric", style="dim")
+    summary.add_column("Measured Value", justify="right", style="bold cyan")
+    summary.add_row("Frames Ingested (User-space)", f"{count:,}")
+    summary.add_row("Effective Throughput", f"{final_fps:.1f} pkt/s ({elapsed_total:.2f}s)")
+    summary.add_row("Kernel RX / Drops (PACKET_STATISTICS)", f"{kernel_pkts:,} / {kernel_drops:,}")
+    summary.add_row("Passive Silence Audit (TX Delta)", f"{tx_delta} pkts")
+    summary.add_row("Calibrated Threshold (tau)", f"{tau:.4f}" if tau is not None else "Not reached")
+    summary.add_row("Peak Post-Grace RMSE", f"{max_rmse:.4f}")
+    summary.add_row("Anomalies Flagged (> tau)", f"{alert_count:,}")
+    console.print(summary)
+
+    if out_file is not None:
+        console.print(f"[dim]• Telemetry saved :[/dim] [cyan]{out_file.resolve()}[/cyan]\n")
+
+
 def _render_plot(
     scores: list[float],
     tau: float,
