@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import socket
 import struct
+import os
+import re
 import subprocess
 import sys
 
@@ -136,12 +138,17 @@ def test_live_kitsune_streaming_r100_and_inference() -> None:
 
 
 def test_cli_live_help() -> None:
+    env = {k: v for k, v in os.environ.items() if k not in {"FORCE_COLOR", "CLICOLOR_FORCE"}}
+    env["NO_COLOR"] = "1"
+    env["TERM"] = "dumb"
     proc = subprocess.run(
         [sys.executable, "-m", "kitsune", "live", "--help"],
         capture_output=True,
         text=True,
+        env=env,
         check=False,
     )
     assert proc.returncode == 0
-    assert "--interface" in proc.stdout
-    assert "--calib-pkts" in proc.stdout
+    clean_stdout = re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout)
+    assert "--interface" in clean_stdout
+    assert "--calib-pkts" in clean_stdout
