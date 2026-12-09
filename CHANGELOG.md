@@ -1,0 +1,109 @@
+# Changelog
+
+All notable changes to **Kitsune-py** (`kitsune-nids`) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [Unreleased]
+
+### Planned
+- Low-variance calibration guard (`--min-sigma-log`) and warning in `src/kitsune/threshold.py` for hyper-periodic SCADA polling streams.
+- SIEM-ready structured alert export (`CEF` / normalized `NDJSON` metadata) for `kitsune live --alerts-only`.
+- Expanded deterministic unit test coverage (> 70%) across `live.py`, `cli.py`, and `threshold.py`, plus CI workflow action updates.
+
+---
+
+## [0.5.0] - 2026-12-08
+
+### Added
+- **`kitsune live` Passive SPAN/TAP Sensor (`src/kitsune/features/live.py`):**
+  - Pure-Python Linux `AF_PACKET` (`ETH_P_ALL`) live L2 packet ingestion with zero intermediate PCAP files and zero `pandas` overhead.
+  - Native Ethernet, `802.1Q` VLAN, IPv4, and ARP decoding with raw L2 fallback.
+  - Full online lifecycle phases (`FM_GRACE`, `AD_GRACE`, `BURN_IN`, `CALIBRATION`, `EXEC_MONITOR`) with automated log-normal threshold (`tau`) calibration and manual `--tau` override.
+  - Kernel integrity telemetry via `PACKET_STATISTICS` (`rx_packets`, `kernel_drops`, `tx_delta`) and streaming `NDJSON`/`CSV` output (`--alerts-only`).
+- **Physical 3-Node SPAN & OT/SCADA Modbus/TCP Benchmarks:**
+  - Certified hardware passive validation (`0 TX`, `0 drops`) across `LAB-ATK-01` -> FortiGate 30E `sw0` SPAN -> `LAB-LNX-02` (`enp3s0`) for Mirai Live Baseline (`0.000%` FPR), Modbus/TCP Rogue Station (`AUC = 1.0000`, `TPR = 99.86%`), and Stealth HMI Spoofing (`AUC = 0.9975`, `TPR = 100.00%` on direct writes).
+- **Operational Tooling & Documentation:**
+  - Passive SPAN interface verification script (`scripts/verify_span.sh`).
+  - Step-by-step packet processing pipeline guide, offline Suricata 8.0.3 vs Kitsune `v0.4.0` contrast on `mirai.pcap`, and pedagogical guide with canonical index for the 100 `AfterImage` features.
+
+### Changed
+- Documented `kitsune live` SPAN sensor capabilities and OT/SCADA Modbus/TCP benchmarks in `README.md`.
+- Added `kitsune live --help` verification to the cross-platform CI matrix.
+
+### Fixed
+- Stripped ANSI escape sequences in the `kitsune live --help` CLI test to ensure deterministic assertions on Linux CI.
+- Set `NO_COLOR: "1"` and `TERM: "dumb"` in GitHub Actions job `env:` for Windows PowerShell compatibility.
+
+---
+
+## [0.4.0] - 2026-12-02
+
+### Added
+- **Canonical Package Layout & Entrypoints:**
+  - Migrated flat modules to the canonical `src/kitsune/` layout and added `python -m kitsune` (`__main__.py`) execution support.
+  - Established unified Typer CLI entrypoint and integrated `--skip-grace` aligned with the NDSS 2018 Mirai split.
+- **Reproducible Tooling & Cross-Platform CI:**
+  - Migrated dependency management to Astral `uv` (`uv.lock`, `.python-version` pinned to `3.11`) and expanded GitHub Actions CI matrix across `ubuntu-24.04` and `windows-latest` (`Python 3.10–3.12`) with CLI smoke checks.
+  - Added regression tests for Windows `cp1252` stdout encoding and module entrypoint execution.
+- **Full-Trace Mirai Validation & Benchmarks:**
+  - Added L2 virtual bus harness, full 764k-packet Mirai trace telemetry (`docs/mirai_full_rmse.png`), empirical Kitsune vs Suricata 8.0.8 benchmark report (`BENCH-03`), and canonical forensic evaluation reports.
+  - Added 1-click Google Colab Mirai quickstart notebook and updated `TECH_MEMO` specifications to `v0.4.0`.
+
+### Changed
+- Modernized `pyproject.toml`, license metadata, and `requires-python` constraints (`3.10–3.12`).
+- Organized artifact generation scripts under `scripts/` and aligned `README.md` to the canonical NDSS 2018 baseline.
+
+### Fixed
+- Added defensive clipping (`[-1.0, 2.0]`) to `dA` normalization to prevent RMSE explosion.
+- Enforced UTF-8 stream encoding (`reconfigure(encoding="utf-8", errors="replace")`) placed after `from __future__ import annotations` for Windows consoles and CI runners.
+- Resolved case-sensitive Linux import targets, `GITHUB_PATH` CLI resolution on Windows, Matplotlib LaTeX rendering in Colab, and UTF-8 mojibake / `0xA0` artifacts in documentation.
+
+---
+
+## [0.3.1] - 2026-10-18
+
+### Added
+- Deterministic `AfterImage` `R^100` vector tests, `corClust` upper-bound (`m <= 10`) assertions, and `KitNET` signature parity tests.
+- Synthetic OS scan benchmark trace, bilingual architecture whitepapers, and Core Engineering Specifications (CES, GRD/EQF 7).
+- Automated multi-OS GitHub Actions test pipeline with concurrency controls, explicit permissions, coverage targeting, and 10-minute job timeouts.
+
+### Changed
+- Harmonized asymptotic complexity math and documentation across `README.md` and CES specs to reflect empirical `R^100` dimensionality and KaTeX-compatible `\mathrm` notation.
+- Updated persistent NDSS 2018 DOI link and streamlined README badges.
+
+### Fixed
+- Fixed raw string escape path for the `tshark` executable in `FeatureExtractor`.
+- Injected `Cython` dependency in CI to resolve `pyximport` build failures.
+
+---
+
+## [0.3.0] - 2026-10-07
+
+### Added
+- **Periodic `O(1)` State-Pruning:** Implemented bounded state pruning in `AfterImage` (`incStatDB`) to prevent memory exhaustion under DoS / high-cardinality traffic (NDSS Sec. VI).
+- **NDSS 2018 Sec. V-C Metrics & Dynamic Thresholding:** Added log-normal dynamic threshold (`tau`) calibration, statistical evaluation engine (`metrics.py`), and `kitsune eval` CLI command.
+- **Initial Test Suite & Field Guides:** Implemented `pytest` suite for `AfterImage` and `KitNET` with multi-OS CI (`libpcap` + `PYTHONPATH`), semilog Mirai benchmark plot, and practical field guides in Spanish and English.
+
+---
+
+## [0.2.0] - 2026-09-27
+
+### Added
+- Modernized packaging with `pyproject.toml`, initial CLI interface, safe iterative pipeline, automated anomaly visualization, and evaluation scripts.
+- Pedagogical presentations for Kitsune, AfterImage, and KitNET, plus `.gitignore` rules for local caches and PCAP artifacts.
+
+### Fixed
+- Updated deprecated NumPy aliases for Python 3.11 and NumPy 2.x compatibility.
+
+---
+
+[Unreleased]: https://github.com/kitsune-research/Kitsune-py/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/kitsune-research/Kitsune-py/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/kitsune-research/Kitsune-py/releases/tag/v0.2.0
