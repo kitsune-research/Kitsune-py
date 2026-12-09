@@ -100,6 +100,7 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`PROD-04`: Guía de Despliegue en Producción y Gobernanza BCP](docs/DOC-GRD-KITSUNE-PROD-04.md): Patrones de ingesta pasiva fuera de banda (SPAN, TAP físico y VPC Mirroring), integración SIEM en formato CEF/JSON, mitigación de baseline poisoning y plantillas de servicio.
 * [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
 * [`OT-06`: Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md): Ingesta pasiva en vivo por `AF_PACKET` (`0 drops`, `0 TX`), detección de intrusión Modbus/TCP (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación MAC/IP de HMI (`AUC = 0.9975`).
+- [`FIELD-01`: Manual Práctico de Campo (`LAB-LNX-02`, SPAN Pasivo y Gobernanza CI)](docs/DOC-OPS-KITSUNE-FIELD-01.md): Runbook operativo consolidado de interfaz promiscua `0 TX`, disciplina `uv`, calibración `kitsune live` y flujo dual `origin`/`upstream`.
 
 ---
 
