@@ -9,10 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Low-Variance Calibration Guard (`src/kitsune/threshold.py`, `kitsune live`):**
+  - Added `--min-sigma-log` CLI floor option and `assess_baseline_variance()` with automatic warning when calibrated `sigma_log < 0.15`, mitigating jitter false positives on hyper-periodic SCADA polling baselines.
+- **SIEM Telemetry & Audit Formatters (`src/kitsune/siem.py`, `kitsune live`):**
+  - Added normalized `NDJSON v1.0` schema (`probe_id`, `timestamp_iso`, `snr`, `severity`, `baseline` metadata, and closing `session_summary` passive-silence record).
+  - Added ArcSight `CEF:0` export (`--format cef`, `--probe-id`) with `KITSUNE-ANOM-001`, `KITSUNE-TEL-001`, and `KITSUNE-HEALTH-001` events plus automatic severity escalation on `tx_delta > 0` or `kernel_drops > 0`.
+- **Deterministic Test Coverage Expansion (`54` tests, `71%` global coverage):**
+  - Added portable unit suites (`test_siem.py`, `test_threshold_guard.py`, `test_cli_live.py`, `test_cli_batch.py`, `test_live_afpacket.py`), reaching `100%` coverage on `threshold.py` and `features/live.py`, `98%` on `siem.py`, and `68%` on `cli.py`.
+
+### Changed
+- Upgraded GitHub Actions CI workflow (`.github/workflows/ci.yml`) to `actions/checkout@v7` and `astral-sh/setup-uv@v9.0.0`, removing Node.js 20 deprecation warnings and cleaning duplicate CLI entrypoint checks.
+
 ### Planned
-- Low-variance calibration guard (`--min-sigma-log`) and warning in `src/kitsune/threshold.py` for hyper-periodic SCADA polling streams.
-- SIEM-ready structured alert export (`CEF` / normalized `NDJSON` metadata) for `kitsune live --alerts-only`.
-- Expanded deterministic unit test coverage (> 70%) across `live.py`, `cli.py`, and `threshold.py`, plus CI workflow action updates.
+- Kernel-level BPF capture filtering on `kitsune live` and 24/7 soak-test certification on `LAB-IND-01` (ESXi 2 GB passive appliance) for `v0.6.0`.
 
 ---
 

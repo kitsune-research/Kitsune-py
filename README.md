@@ -29,13 +29,13 @@ Based on the foundational research paper:
 Kitsune is designed for resource-constrained network edge devices (e.g., IoT gateways, industrial OT/SCADA perimeters, embedded routers) requiring real-time, online anomaly detection without external GPU offloading, DPI signatures, or manual label curation.
 
 This modernized repository addresses structural limitations of the legacy academic release:
-* **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
+* **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `siem.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
 * **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735), pinned local runtime (`.python-version` on `3.11`), and CI verification across Python `3.10`–`3.12` on Linux and Windows.
 * **Zero-Friction CLI & Live Passive Sensor:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for live L2 `AF_PACKET` SPAN ingestion (`kitsune live`), offline streaming (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
-* **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/live.py`):** Direct Linux `AF_PACKET` raw Ethernet ingestion (supporting 802.1Q VLAN tags, IPv4, ARP, and raw L2 fallback) with kernel `PACKET_STATISTICS` drop telemetry, `0 TX` passive silence audits, and streaming NDJSON/CSV export.
+* **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/live.py`):** Direct Linux `AF_PACKET` raw Ethernet ingestion (supporting 802.1Q VLAN tags, IPv4, ARP, and raw L2 fallback) with kernel `PACKET_STATISTICS` drop telemetry, `0 TX` passive silence audits, and streaming `NDJSON v1.0`, ArcSight `CEF:0`, and `CSV` export.
 * **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from `681.91` down to `0.9595`).
 * **State-Exhaustion DoS Resilience (NDSS Sec. VI):** Amortized `O(1)` pruning within `src/kitsune/features/afterimage.py` (`incStatDB`) to purge stale flow states (`w_i < epsilon`), bounding memory footprint under spoofed IP floods.
-* **Analytical Dynamic Thresholding:** Parametric baseline fitting (`3-sigma` and log-normal `tau = exp(mu_log + alpha * sigma_log)` in `src/kitsune/threshold.py`) replacing brittle empirical maximums, neutralizing SGD initial convergence artifacts.
+* **Analytical Dynamic Thresholding:** Parametric baseline fitting (`3-sigma` and log-normal `tau = exp(mu_log + k * max(sigma_log, min_sigma_log))` in `src/kitsune/threshold.py`) with low-variance SCADA polling guard (`--min-sigma-log`, warning below `sigma_log < 0.15`), neutralizing SGD initial convergence artifacts.
 * **NDSS 2018 Forensic Metrics Engine:** Built-in evaluation module (`src/kitsune/metrics.py` and `scripts/cross_benchmark_eval.py`) providing ROC AUC, Equal Error Rate (EER), and True Positive Rate (TPR) / False Negative Rate (FNR) constrained at ultra-low False Positive Rates (`FPR <= 0.001`) strictly in execution mode (`--skip-grace`).
 
 ---
@@ -59,7 +59,8 @@ Kitsune-py/
 │   ├── cli.py                 # Unified CLI entrypoint (kitsune demo, run, eval, live)
 │   ├── engine.py              # Core streaming orchestrator
 │   ├── metrics.py             # NDSS 2018 forensic metrics (AUC, EER, TPR@FPR)
-│   ├── threshold.py           # Log-normal & 3-sigma baseline boundary calibration
+│   ├── siem.py                # SIEM NDJSON v1.0 & ArcSight CEF:0 event/health formatters
+│   ├── threshold.py           # Log-normal thresholding & low-variance SCADA guard
 │   ├── features/
 │   │   ├── afterimage.py      # Damped incremental statistics & O(1) state pruning
 │   │   ├── extractor.py       # Offline packet parser & R^100 feature vector builder
@@ -70,7 +71,7 @@ Kitsune-py/
 │       ├── da.py              # 3-layer denoising autoencoder with bounded clipping
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
-├── tests/                     # 23 deterministic unit, live-capture & portability tests
+├── tests/                     # 54 deterministic unit, SIEM, live-capture & CLI tests (71% cov)
 ├── scripts/                   # Cross-engine benchmarks, SPAN audit & OT Modbus/TCP tools
 ├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
 ├── CHANGELOG.md               # Release history from v0.2.0 through v0.5.0
@@ -204,14 +205,16 @@ sudo .venv/bin/kitsune live \
 | :--- | :--- | :--- | :--- |
 | `-i, --interface` | `str` | *Required* | Passive SPAN network interface (e.g., `enp3s0`). Requires Linux `AF_PACKET` (`root` or `CAP_NET_RAW`) |
 | `-n, --limit` | `int` | `0` | Maximum packets to process (`0` = stream continuously until `Ctrl+C`) |
-| `-o, --out` | `Path` | `None` | Optional output file for streaming telemetry/alerts (`ndjson` or `csv`) |
-| `-f, --format` | `str` | `ndjson` | Output serialization format: `ndjson` or `csv` |
+| `-o, --out` | `Path` | `None` | Optional output file for streaming telemetry/alerts (`ndjson`, `cef`, or `csv`) |
+| `-f, --format` | `str` | `ndjson` | Output serialization format: `ndjson` (v1.0), `cef` (ArcSight CEF:0), or `csv` |
 | `--alerts-only` | `bool` | `False` | Write only packets exceeding calibrated threshold `tau` (24/7 sensor mode) |
+| `--probe-id` | `str` | hostname | Sensor identifier embedded in SIEM telemetry (`NDJSON` & `CEF`) |
 | `--fm-grace` | `int` | `1000` | Feature Mapper clustering grace window (`corClust`) |
 | `--ad-grace` | `int` | `2000` | Anomaly Detector baseline training grace window (`KitNET` SGD) |
 | `--calib-pkts` | `int` | `1000` | Post-grace benign packets used to fit log-normal cutoff `tau` (ignored if `--tau` is set) |
 | `--burn-in` | `int` | `200` | Initial calibration samples discarded to skip SGD convergence transients |
 | `--k-risk` | `float` | `3.0902` | Log-normal tail multiplier `k` (`3.0902` targets `FPR <= 10^-3`) |
+| `--min-sigma-log` | `float` | `0.0` | Optional lower floor for `sigma_log` to prevent jitter FPs on hyper-periodic SCADA traffic (e.g. `0.15`) |
 | `--tau` | `float` | `None` | Optional fixed RMSE alert threshold (skips automatic calibration) |
 | `-m, --max-ae` | `int` | `10` | `corClust` maximum subspace dimension bound (`m <= 10`) |
 
@@ -295,7 +298,7 @@ Validated live on `enp3s0` (`PROMISC=ON`, no IP, `span-direction rx`) without in
 
 ## Testing & CI Pipeline
 
-The automated test suite (`23` deterministic tests) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration, memory pruning, forensic metrics, live L2/802.1Q packet parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
+The automated test suite (`54` deterministic tests, `71%` global coverage) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
@@ -305,7 +308,7 @@ Field validation and OT/SCADA scripts under `scripts/`:
 * **SPAN Hardware Audit:** [`scripts/verify_span.sh`](scripts/verify_span.sh) (passive L2 sensor check) and [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup).
 * **OT/SCADA Modbus/TCP Benchmarks:** [`scripts/ot_modbus_injector.py`](scripts/ot_modbus_injector.py), [`scripts/ot_modbus_stealth_injector.py`](scripts/ot_modbus_stealth_injector.py), [`scripts/audit_ot_modbus.py`](scripts/audit_ot_modbus.py), [`scripts/audit_ot_stealth.py`](scripts/audit_ot_stealth.py), and [`scripts/plot_live_span_ot.py`](scripts/plot_live_span_ot.py).
 
-All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `astral-sh/setup-uv@v5`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help`, `python -m kitsune --help`, and `kitsune live --help`):
+All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `actions/checkout@v7`, `astral-sh/setup-uv@v9.0.0`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help`, `python -m kitsune --help`, and `kitsune live --help`):
 * **Operating Systems:** Ubuntu 24.04, Windows Latest.
 * **Python Runtimes:** 3.10, 3.11, 3.12.
 
