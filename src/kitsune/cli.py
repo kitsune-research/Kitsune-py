@@ -583,18 +583,23 @@ def live_command(
         None,
         "--out",
         "-o",
-        help="Optional output file for streaming telemetry/alerts (NDJSON or CSV).",
+        help="Optional output file for streaming telemetry/alerts (NDJSON, CEF, or CSV).",
     ),
     out_format: str = typer.Option(
         "ndjson",
         "--format",
         "-f",
-        help="Output serialisation format: 'ndjson' or 'csv'.",
+        help="Output serialisation format: 'ndjson', 'cef', or 'csv'.",
     ),
     alerts_only: bool = typer.Option(
         False,
         "--alerts-only",
         help="Write only packets exceeding calibrated threshold tau (24/7 sensor mode).",
+    ),
+    probe_id: Optional[str] = typer.Option(
+        None,
+        "--probe-id",
+        help="Sensor identifier embedded in SIEM telemetry (defaults to system hostname).",
     ),
     fm_grace: int = typer.Option(
         1000,
@@ -621,6 +626,11 @@ def live_command(
         "--k-risk",
         help="Log-normal tail multiplier k (3.0902 => FPR <= 10^-3).",
     ),
+    min_sigma_log: float = typer.Option(
+        0.0,
+        "--min-sigma-log",
+        help="Optional floor for baseline sigma_log to avoid jitter FPs on hyper-periodic SCADA traffic (e.g. 0.15).",
+    ),
     tau_override: Optional[float] = typer.Option(
         None,
         "--tau",
@@ -637,33 +647,48 @@ def live_command(
     Live passive SPAN network sensor via Linux AF_PACKET (zero intermediate PCAP, O(1) memory).
     """
     import signal
+    import socket
 
     from kitsune.features.live import (
         AFPacketCapture,
         LiveKitsune,
         read_interface_tx_packets,
     )
+    from kitsune.siem import (
+        build_ndjson_event,
+        build_ndjson_summary,
+        format_cef_event,
+        format_cef_summary,
+        format_ndjson,
+    )
     from kitsune.threshold import (
+        assess_baseline_variance,
         calculate_lognormal_threshold,
         fit_lognormal_baseline,
     )
 
     out_format = out_format.lower().strip()
-    if out_format not in {"csv", "ndjson"}:
-        console.print("[red][!] Invalid format. Must be either 'ndjson' or 'csv'.[/red]")
+    if out_format not in {"csv", "ndjson", "cef"}:
+        console.print("[red][!] Invalid format. Must be 'ndjson', 'cef', or 'csv'.[/red]")
+        raise typer.Exit(code=1)
+
+    if min_sigma_log < 0.0:
+        console.print("[red][!] Error: --min-sigma-log must be non-negative.[/red]")
         raise typer.Exit(code=1)
 
     if tau_override is None and calib_pkts <= burn_in:
         console.print("[red][!] Error: --calib-pkts must be strictly greater than --burn-in.[/red]")
         raise typer.Exit(code=1)
 
+    resolved_probe_id = (probe_id or socket.gethostname()).strip() or "kitsune-probe"
     total_grace = fm_grace + ad_grace
     tx_before = read_interface_tx_packets(interface)
 
     console.print(
         Panel.fit(
             f"[bold white]🦊 Kitsune NIDS: Live Passive SPAN Sensor[/bold white]\n"
-            f"[dim]Interface: {interface} | Capture: AF_PACKET | Mode: {'Alerts Only' if alerts_only else 'Full Telemetry'}[/dim]",
+            f"[dim]Probe: {resolved_probe_id} | Interface: {interface} | Format: {out_format.upper()} | "
+            f"Mode: {'Alerts Only' if alerts_only else 'Full Telemetry'}[/dim]",
             border_style="green",
         )
     )
@@ -671,9 +696,10 @@ def live_command(
     if tau_override is not None:
         console.print(f"[dim]• Alert Threshold :[/dim] [cyan]Fixed tau = {tau_override:.4f}[/cyan]")
     else:
+        floor_note = f", min_sigma_log={min_sigma_log:.4f}" if min_sigma_log > 0 else ""
         console.print(
             f"[dim]• Auto-Threshold  :[/dim] [cyan]Log-normal fit over {calib_pkts:,} post-grace pkts "
-            f"(burn-in={burn_in}, k={k_risk})[/cyan]"
+            f"(burn-in={burn_in}, k={k_risk}{floor_note})[/cyan]"
         )
     console.print(f"[dim]• Packet Cap      :[/dim] [cyan]{'Continuous (Ctrl+C to stop)' if limit <= 0 else f'{limit:,} pkts'}[/cyan]\n")
 
@@ -701,7 +727,9 @@ def live_command(
 
     tau: Optional[float] = tau_override
     mu_log: Optional[float] = None
-    sigma_log: Optional[float] = None
+    raw_sigma_log: Optional[float] = None
+    effective_sigma_log: Optional[float] = None
+    low_variance_baseline: bool = False
     calib_buffer: list[float] = []
 
     count = 0
@@ -710,6 +738,7 @@ def live_command(
     last_rmse = 0.0
     kernel_pkts = 0
     kernel_drops = 0
+    tx_delta_int: Optional[int] = None
     start_time = time.perf_counter()
 
     try:
@@ -759,16 +788,34 @@ def live_command(
                         phase = "CALIBRATING"
                         calib_buffer.append(rmse)
                         if len(calib_buffer) >= calib_pkts:
-                            mu_log, sigma_log = fit_lognormal_baseline(
+                            mu_log, raw_sigma_log = fit_lognormal_baseline(
                                 np.array(calib_buffer, dtype=np.float64),
                                 burn_in=burn_in,
                             )
-                            tau = calculate_lognormal_threshold(mu_log, sigma_log, k=k_risk)
+                            var_info = assess_baseline_variance(
+                                raw_sigma_log,
+                                min_sigma_log=min_sigma_log,
+                            )
+                            effective_sigma_log = var_info["effective_sigma_log"]
+                            low_variance_baseline = bool(var_info["low_variance"])
+                            tau = calculate_lognormal_threshold(
+                                mu_log,
+                                raw_sigma_log,
+                                k=k_risk,
+                                min_sigma_log=min_sigma_log,
+                            )
                             calib_buffer.clear()  # Preserve O(1) memory bound
+                            sigma_display = (
+                                f"sigma_log={raw_sigma_log:.4f} (floor -> {effective_sigma_log:.4f})"
+                                if var_info["clamped"]
+                                else f"sigma_log={raw_sigma_log:.4f}"
+                            )
                             progress.console.print(
                                 f"[green][✓] Log-normal baseline calibrated at pkt #{count:,}:[/green] "
-                                f"mu_log={mu_log:.4f}, sigma_log={sigma_log:.4f} -> [bold red]tau={tau:.4f}[/bold red]"
+                                f"mu_log={mu_log:.4f}, {sigma_display} -> [bold red]tau={tau:.4f}[/bold red]"
                             )
+                            if var_info["warning"]:
+                                progress.console.print(f"[yellow][!] {var_info['warning']}[/yellow]")
                             phase = "EXEC_MONITOR"
                     else:
                         phase = "EXEC_MONITOR"
@@ -783,27 +830,55 @@ def live_command(
                                 f"{count},{pkt.timestamp:.6f},{pkt.src_ip},{pkt.src_proto},"
                                 f"{pkt.dst_ip},{pkt.dst_proto},{pkt.frame_len},{rmse:.6f},{int(is_alert)}\n"
                             )
-                        else:
+                        elif out_format == "cef":
                             f_out.write(
-                                json.dumps(
-                                    {
-                                        "packet_idx": count,
-                                        "timestamp": pkt.timestamp,
-                                        "src_mac": pkt.src_mac,
-                                        "dst_mac": pkt.dst_mac,
-                                        "src_ip": pkt.src_ip,
-                                        "src_proto": pkt.src_proto,
-                                        "dst_ip": pkt.dst_ip,
-                                        "dst_proto": pkt.dst_proto,
-                                        "frame_len": pkt.frame_len,
-                                        "rmse": rmse,
-                                        "tau": tau,
-                                        "alert": is_alert,
-                                        "phase": phase,
-                                    }
+                                format_cef_event(
+                                    packet_idx=count,
+                                    timestamp=pkt.timestamp,
+                                    src_mac=pkt.src_mac,
+                                    dst_mac=pkt.dst_mac,
+                                    src_ip=pkt.src_ip,
+                                    src_proto=pkt.src_proto,
+                                    dst_ip=pkt.dst_ip,
+                                    dst_proto=pkt.dst_proto,
+                                    frame_len=pkt.frame_len,
+                                    rmse=rmse,
+                                    tau=tau,
+                                    is_alert=is_alert,
+                                    phase=phase,
+                                    probe_id=resolved_probe_id,
+                                    interface=interface,
+                                    effective_sigma_log=effective_sigma_log,
                                 )
                                 + "\n"
                             )
+                        else:
+                            event = build_ndjson_event(
+                                packet_idx=count,
+                                timestamp=pkt.timestamp,
+                                src_mac=pkt.src_mac,
+                                dst_mac=pkt.dst_mac,
+                                src_ip=pkt.src_ip,
+                                src_proto=pkt.src_proto,
+                                dst_ip=pkt.dst_ip,
+                                dst_proto=pkt.dst_proto,
+                                frame_len=pkt.frame_len,
+                                rmse=rmse,
+                                tau=tau,
+                                is_alert=is_alert,
+                                phase=phase,
+                                probe_id=resolved_probe_id,
+                                interface=interface,
+                                mu_log=mu_log,
+                                raw_sigma_log=raw_sigma_log,
+                                effective_sigma_log=effective_sigma_log,
+                                min_sigma_log=min_sigma_log,
+                                low_variance=low_variance_baseline,
+                                fm_grace=fm_grace,
+                                ad_grace=ad_grace,
+                                calib_pkts=calib_pkts,
+                            )
+                            f_out.write(format_ndjson(event) + "\n")
 
                     if count % 250 == 0 or count == 1 or is_alert:
                         elapsed = time.perf_counter() - start_time
@@ -833,6 +908,51 @@ def live_command(
                     alerts=alert_count,
                     fps=fps_final,
                 )
+
+        tx_after = read_interface_tx_packets(interface)
+        if tx_before is not None and tx_after is not None:
+            tx_delta_int = tx_after - tx_before
+
+        if f_out is not None:
+            elapsed_close = time.perf_counter() - start_time
+            fps_close = count / elapsed_close if elapsed_close > 0 else 0.0
+            if out_format == "ndjson":
+                summary_rec = build_ndjson_summary(
+                    probe_id=resolved_probe_id,
+                    interface=interface,
+                    frames_ingested=count,
+                    alerts_flagged=alert_count,
+                    max_rmse=max_rmse,
+                    tau=tau,
+                    mu_log=mu_log,
+                    raw_sigma_log=raw_sigma_log,
+                    effective_sigma_log=effective_sigma_log,
+                    min_sigma_log=min_sigma_log,
+                    low_variance=low_variance_baseline,
+                    kernel_pkts=kernel_pkts,
+                    kernel_drops=kernel_drops,
+                    tx_delta=tx_delta_int,
+                    elapsed_sec=elapsed_close,
+                    effective_fps=fps_close,
+                )
+                f_out.write(format_ndjson(summary_rec) + "\n")
+            elif out_format == "cef":
+                f_out.write(
+                    format_cef_summary(
+                        probe_id=resolved_probe_id,
+                        interface=interface,
+                        frames_ingested=count,
+                        alerts_flagged=alert_count,
+                        max_rmse=max_rmse,
+                        tau=tau,
+                        effective_sigma_log=effective_sigma_log,
+                        low_variance=low_variance_baseline,
+                        kernel_pkts=kernel_pkts,
+                        kernel_drops=kernel_drops,
+                        tx_delta=tx_delta_int,
+                    )
+                    + "\n"
+                )
     except PermissionError:
         console.print(
             f"[red][!] Permission denied opening AF_PACKET on '{interface}'.[/red] "
@@ -848,30 +968,32 @@ def live_command(
         if f_out is not None:
             f_out.close()
 
-    tx_after = read_interface_tx_packets(interface)
-    tx_delta = (
-        f"{tx_after - tx_before}"
-        if (tx_before is not None and tx_after is not None)
-        else "N/A"
-    )
+    tx_delta = f"{tx_delta_int}" if tx_delta_int is not None else "N/A"
     elapsed_total = time.perf_counter() - start_time
     final_fps = count / elapsed_total if elapsed_total > 0 else 0.0
 
     summary = Table(title=f"Kitsune Live SPAN Telemetry ({interface})", border_style="green")
     summary.add_column("Metric", style="dim")
     summary.add_column("Measured Value", justify="right", style="bold cyan")
+    summary.add_row("Probe ID", resolved_probe_id)
     summary.add_row("Frames Ingested (User-space)", f"{count:,}")
     summary.add_row("Effective Throughput", f"{final_fps:.1f} pkt/s ({elapsed_total:.2f}s)")
     summary.add_row("Kernel RX / Drops (PACKET_STATISTICS)", f"{kernel_pkts:,} / {kernel_drops:,}")
     summary.add_row("Passive Silence Audit (TX Delta)", f"{tx_delta} pkts")
     summary.add_row("Calibrated Threshold (tau)", f"{tau:.4f}" if tau is not None else "Not reached")
+    if raw_sigma_log is not None and effective_sigma_log is not None:
+        sigma_cell = (
+            f"{raw_sigma_log:.4f} -> {effective_sigma_log:.4f} (floor)"
+            if effective_sigma_log > raw_sigma_log
+            else f"{raw_sigma_log:.4f}"
+        )
+        summary.add_row("Baseline sigma_log", sigma_cell)
     summary.add_row("Peak Post-Grace RMSE", f"{max_rmse:.4f}")
     summary.add_row("Anomalies Flagged (> tau)", f"{alert_count:,}")
     console.print(summary)
 
     if out_file is not None:
         console.print(f"[dim]• Telemetry saved :[/dim] [cyan]{out_file.resolve()}[/cyan]\n")
-
 
 def _render_plot(
     scores: list[float],
