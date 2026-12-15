@@ -642,6 +642,11 @@ def live_command(
         "-m",
         help="corClust maximum subspace dimension bound (m <= 10).",
     ),
+    bpf_filter: Optional[str] = typer.Option(
+        None,
+        "--bpf",
+        help="Optional kernel-space BPF filter (e.g. '(tcp port 502) or (vlan and tcp port 502)').",
+    ),
 ) -> None:
     """
     Live passive SPAN network sensor via Linux AF_PACKET (zero intermediate PCAP, O(1) memory).
@@ -681,6 +686,7 @@ def live_command(
         raise typer.Exit(code=1)
 
     resolved_probe_id = (probe_id or socket.gethostname()).strip() or "kitsune-probe"
+    cleaned_bpf = (bpf_filter or "").strip() or None
     total_grace = fm_grace + ad_grace
     tx_before = read_interface_tx_packets(interface)
 
@@ -701,6 +707,8 @@ def live_command(
             f"[dim]• Auto-Threshold  :[/dim] [cyan]Log-normal fit over {calib_pkts:,} post-grace pkts "
             f"(burn-in={burn_in}, k={k_risk}{floor_note})[/cyan]"
         )
+    if cleaned_bpf is not None:
+        console.print(f"[dim]• Kernel BPF      :[/dim] [cyan]{cleaned_bpf}[/cyan]")
     console.print(f"[dim]• Packet Cap      :[/dim] [cyan]{'Continuous (Ctrl+C to stop)' if limit <= 0 else f'{limit:,} pkts'}[/cyan]\n")
 
     engine = LiveKitsune(
@@ -712,7 +720,7 @@ def live_command(
     f_out = None
     if out_file is not None:
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        f_out = open(out_file, "w", encoding="utf-8")
+        f_out = open(out_file, "w", encoding="utf-8", buffering=1)
         if out_format == "csv":
             f_out.write("packet_idx,timestamp,src_ip,src_proto,dst_ip,dst_proto,frame_len,rmse,alert\n")
 
@@ -738,11 +746,13 @@ def live_command(
     last_rmse = 0.0
     kernel_pkts = 0
     kernel_drops = 0
+    bpf_insns = 0
     tx_delta_int: Optional[int] = None
     start_time = time.perf_counter()
 
     try:
-        with AFPacketCapture(interface=interface) as cap:
+        with AFPacketCapture(interface=interface, bpf_filter=cleaned_bpf) as cap:
+            bpf_insns = int(getattr(cap, "bpf_insn_count", 0))
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
@@ -959,6 +969,9 @@ def live_command(
             "Run with root privileges (e.g., 'sudo .venv/bin/kitsune live -i ...') or grant CAP_NET_RAW."
         )
         raise typer.Exit(code=1)
+    except ValueError as err:
+        console.print(f"[red][!] Invalid BPF filter: {err}[/red]")
+        raise typer.Exit(code=1)
     except (OSError, RuntimeError) as err:
         console.print(f"[red][!] Live capture error on '{interface}': {err}[/red]")
         raise typer.Exit(code=1)
@@ -976,6 +989,9 @@ def live_command(
     summary.add_column("Metric", style="dim")
     summary.add_column("Measured Value", justify="right", style="bold cyan")
     summary.add_row("Probe ID", resolved_probe_id)
+    if cleaned_bpf is not None:
+        bpf_cell = f"{cleaned_bpf} ({bpf_insns} insns)" if bpf_insns > 0 else cleaned_bpf
+        summary.add_row("Kernel BPF Filter", bpf_cell)
     summary.add_row("Frames Ingested (User-space)", f"{count:,}")
     summary.add_row("Effective Throughput", f"{final_fps:.1f} pkt/s ({elapsed_total:.2f}s)")
     summary.add_row("Kernel RX / Drops (PACKET_STATISTICS)", f"{kernel_pkts:,} / {kernel_drops:,}")

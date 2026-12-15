@@ -18,6 +18,7 @@ from typing import Iterator, Optional, Tuple
 import numpy as np
 
 import kitsune.features.netstat as ns
+from kitsune.features.bpf import BPFProgram, attach_bpf, compile_bpf
 from kitsune.model.kitnet import KitNET
 
 SOL_PACKET = 263
@@ -143,6 +144,7 @@ class AFPacketCapture:
         interface: str,
         rcvbuf_bytes: int = 16 * 1024 * 1024,
         timeout_sec: float = 0.5,
+        bpf_filter: Optional[str] = None,
     ) -> None:
         if not hasattr(socket, "AF_PACKET"):
             raise RuntimeError(
@@ -152,20 +154,35 @@ class AFPacketCapture:
         self.interface = interface
         self.rcvbuf_bytes = rcvbuf_bytes
         self.timeout_sec = timeout_sec
+        cleaned_bpf = bpf_filter.strip() if bpf_filter is not None else ""
+        self.bpf_filter: Optional[str] = cleaned_bpf or None
+        self.bpf_insn_count: int = 0
         self._sock: Optional[socket.socket] = None
 
     def open(self) -> None:
+        compiled_bpf: Optional[BPFProgram] = None
+        if self.bpf_filter is not None:
+            compiled_bpf = compile_bpf(self.bpf_filter)
+
         sock = socket.socket(
             socket.AF_PACKET,
             socket.SOCK_RAW,
             socket.ntohs(ETH_P_ALL),
         )
         try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.rcvbuf_bytes)
-        except OSError:
-            pass
-        sock.settimeout(self.timeout_sec)
-        sock.bind((self.interface, 0))
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.rcvbuf_bytes)
+            except OSError:
+                pass
+            if compiled_bpf is not None:
+                self.bpf_insn_count = attach_bpf(sock, compiled_bpf)
+            else:
+                self.bpf_insn_count = 0
+            sock.settimeout(self.timeout_sec)
+            sock.bind((self.interface, 0))
+        except Exception:
+            sock.close()
+            raise
         self._sock = sock
 
     def close(self) -> None:

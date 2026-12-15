@@ -1,0 +1,57 @@
+[Unit]
+Description=Kitsune NIDS Passive SPAN Sensor (AF_PACKET + CAP_NET_RAW)
+Documentation=https://github.com/kitsune-research/Kitsune-py
+After=network-online.target kitsune-span-nic.service
+Wants=network-online.target kitsune-span-nic.service
+
+[Service]
+Type=simple
+User=parad
+Group=parad
+WorkingDirectory=/home/parad/Kitsune-py
+EnvironmentFile=-/etc/default/kitsune-sensor
+Environment=PYTHONUNBUFFERED=1
+Environment=NO_COLOR=1
+Environment=TERM=dumb
+
+# Creates /var/log/kitsune owned by parad:parad (compatible with ProtectSystem=strict)
+LogsDirectory=kitsune
+LogsDirectoryMode=0750
+
+ExecStart=/home/parad/Kitsune-py/.venv/bin/kitsune live \
+    --interface ${KITSUNE_INTERFACE} \
+    --probe-id ${KITSUNE_PROBE_ID} \
+    --format ${KITSUNE_FORMAT} \
+    --out ${KITSUNE_OUT} \
+    --alerts-only \
+    --fm-grace ${KITSUNE_FM_GRACE} \
+    --ad-grace ${KITSUNE_AD_GRACE} \
+    --calib-pkts ${KITSUNE_CALIB_PKTS} \
+    --burn-in ${KITSUNE_BURN_IN} \
+    --k-risk ${KITSUNE_K_RISK} \
+    --min-sigma-log ${KITSUNE_MIN_SIGMA_LOG} \
+    --bpf "${KITSUNE_BPF}"
+
+# Least-privilege raw socket capture (no full root)
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+
+# Appliance isolation & 2 GB VM memory guardrail
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_PACKET AF_INET AF_INET6 AF_UNIX
+MemoryMax=1536M
+
+# Graceful SIGTERM flush so session_summary is written to NDJSON/CEF
+KillSignal=SIGTERM
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
