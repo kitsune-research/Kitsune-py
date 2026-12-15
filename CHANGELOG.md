@@ -15,14 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SIEM Telemetry & Audit Formatters (`src/kitsune/siem.py`, `kitsune live`):**
   - Added normalized `NDJSON v1.0` schema (`probe_id`, `timestamp_iso`, `snr`, `severity`, `baseline` metadata, and closing `session_summary` passive-silence record).
   - Added ArcSight `CEF:0` export (`--format cef`, `--probe-id`) with `KITSUNE-ANOM-001`, `KITSUNE-TEL-001`, and `KITSUNE-HEALTH-001` events plus automatic severity escalation on `tx_delta > 0` or `kernel_drops > 0`.
-- **Deterministic Test Coverage Expansion (`54` tests, `71%` global coverage):**
-  - Added portable unit suites (`test_siem.py`, `test_threshold_guard.py`, `test_cli_live.py`, `test_cli_batch.py`, `test_live_afpacket.py`), reaching `100%` coverage on `threshold.py` and `features/live.py`, `98%` on `siem.py`, and `68%` on `cli.py`.
+- **Kernel-Space BPF Filtering (`src/kitsune/features/bpf.py`, `kitsune live --bpf`):**
+  - Added zero-dependency cBPF compilation via `ctypes`/`libpcap` (`compile_bpf`) and kernel socket attachment via `SO_ATTACH_FILTER` (`attach_bpf`) executed strictly before `bind()` in `AFPacketCapture`.
+  - Added line-buffered telemetry output (`buffering=1`) on `kitsune live --out` for immediate SIEM alert flushing in `--alerts-only` mode.
+- **Least-Privilege Sensor Deployment & Soak Telemetry (`deploy/`, `scripts/soak_telemetry.py`):**
+  - Added hardened `systemd` unit (`deploy/kitsune-sensor.service`) and environment template (`deploy/kitsune-sensor.env.example`) using `AmbientCapabilities=CAP_NET_RAW`, `ProtectSystem=strict`, `MemoryMax=1536M`, and graceful `SIGTERM` summary flushing.
+  - Added stdlib-only soak-test collector (`scripts/soak_telemetry.py`) auditing `/proc` (`VmRSS`, `VmHWM`, OLS RSS slope in KB/h, CPU %) and `sysfs` passive silence (`nic_tx_delta == 0`).
+- **Deterministic Test Coverage Expansion (`60` tests, `72%` global coverage):**
+  - Added portable unit suites (`test_bpf.py`, `test_siem.py`, `test_threshold_guard.py`, `test_cli_live.py`, `test_cli_batch.py`, `test_live_afpacket.py`), reaching `100%` coverage on `threshold.py` and `features/live.py`, `98%` on `siem.py`, `97%` on `features/bpf.py`, and `69%` on `cli.py`.
 
 ### Changed
 - Upgraded GitHub Actions CI workflow (`.github/workflows/ci.yml`) to `actions/checkout@v7` and `astral-sh/setup-uv@v9.0.0`, removing Node.js 20 deprecation warnings and cleaning duplicate CLI entrypoint checks.
 
 ### Planned
-- Kernel-level BPF capture filtering on `kitsune live` and 24/7 soak-test certification on `LAB-IND-01` (ESXi 2 GB passive appliance) for `v0.6.0`.
+- Physical `802.1Q` / Modbus `FC 0x06` cold-baseline validation and 24/7 soak-test certification on `LAB-KITSUNE-01` (`LAB-IND-01`, ESXi 2 GB passive appliance) for `v0.6.0`.
 
 ---
 

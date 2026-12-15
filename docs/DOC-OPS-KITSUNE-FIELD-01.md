@@ -40,6 +40,8 @@
 
    * 3.6. Ejemplos prácticos B: Mirai en vivo, Modbus/TCP (intruso y sigiloso) y modo 24/7
 
+   * [3.7. Operación *Appliance* en `LAB-KITSUNE-01`: BPF en kernel, `systemd` (`CAP_NET_RAW`) y *soak test*](#37-operación-appliance-en-lab-kitsune-01-bpf-en-kernel-systemd-cap_net_raw-y-soak-test)
+
 4. [Bloque C — Gobernanza GitHub Dual, Guardrails Anti-Regresión y CI](#4-bloque-c--gobernanza-github-dual-guardrails-anti-regresión-y-ci)
 
    * 4.1. Topología SSH dual (`origin` y `upstream`) e identidad `noreply` (`GH007`)
@@ -514,6 +516,68 @@ watch -n 5 'ps -eo pid,pcpu,pmem,rss,cmd | grep "[k]itsune live"'
 ```
 
 * **Detención limpia:** pulsa `Ctrl+C` (`SIGINT`) una sola vez en Terminal 1 para que el *handler* cierre el *socket*, imprima el sumario final de `PACKET_STATISTICS` (`drops` y `TX Delta`) y vacíe el búfer del fichero NDJSON.
+
+### 3.7. Operación *Appliance* en `LAB-KITSUNE-01`: BPF en kernel, `systemd` (`CAP_NET_RAW`) y *soak test*
+
+Con el nodo dedicado **`LAB-KITSUNE-01`** (Debian 13 mínimo sobre ESXi `LAB-IND-01`, `2 vCPU`, `2048 MB` RAM, interfaz de gestión `ens224` e interfaz pasiva `ens192` en `PG-SPAN-OT` / `VLAN 4095`), la sonda se despliega como servicio desatendido sin privilegios completos de `root` y con descarte de ruido IT en espacio de kernel.
+
+#### 3.7.1. Filtrado cBPF en kernel (`--bpf`) y matiz `802.1Q` (`VLAN 4095`)
+
+`kitsune live --bpf` compila expresiones estándar `tcpdump`/`libpcap` mediante `ctypes` (`src/kitsune/features/bpf.py`, sin añadir dependencias a `uv.lock`) y adjunta el *bytecode* al socket `AF_PACKET` con `SO_ATTACH_FILTER` **antes** de `bind()`, descartando tráfico irrelevante en el kernel antes de entrar en Python.
+
+> **Nota crítica sobre *trunks* `802.1Q` (`VLAN 4095` en ESXi):** Una expresión como `tcp port 502` solo coincide con tramas Ethernet **sin etiqueta VLAN**. Para capturar tráfico tanto sin etiquetar como etiquetado `802.1Q` en el puerto espejo, incluir explícitamente la rama `vlan and ...`:
+
+```bash
+# Captura enfocada a OT (Modbus/TCP + ARP) en trunk VLAN 4095 y enlaces sin etiqueta
+.venv/bin/kitsune live -i ens192 \
+  --bpf "(tcp port 502 or arp) or (vlan and (tcp port 502 or arp))" \
+  --min-sigma-log 0.15 --alerts-only --out /var/log/kitsune/alerts.ndjson
+
+# Alternativa: ingesta amplia descartando ruido multicast/descubrimiento IT
+.venv/bin/kitsune live -i ens192 \
+  --bpf "not (udp port 5353 or udp port 1900 or udp port 137 or udp port 138)" \
+  --min-sigma-log 0.15 --alerts-only --out /var/log/kitsune/alerts.ndjson
+```
+
+#### 3.7.2. Despliegue `systemd` con privilegios mínimos (`CAP_NET_RAW`)
+
+La plantilla `deploy/kitsune-sensor.service` ejecuta la sonda bajo el usuario no privilegiado `parad` otorgando únicamente `AmbientCapabilities=CAP_NET_RAW` (`NoNewPrivileges=true`, `ProtectSystem=strict`, `MemoryMax=1536M`, directorio gestionado `/var/log/kitsune` y volcado inmediato `buffering=1` + cierre limpio por `SIGTERM` para escribir `session_summary`).
+
+Secuencia de instalación y operación en `LAB-KITSUNE-01`:
+
+```bash
+cd ~/Kitsune-py && git pull
+sudo cp deploy/kitsune-sensor.env.example /etc/default/kitsune-sensor
+sudo cp deploy/kitsune-sensor.service /etc/systemd/system/kitsune-sensor.service
+sudo nano /etc/default/kitsune-sensor   # Ajustar KITSUNE_BPF si aplica
+sudo systemctl daemon-reload
+sudo systemctl enable --now kitsune-sensor.service
+
+# Verificación de estado, logs y privilegios efectivos
+systemctl status kitsune-sensor.service --no-pager
+journalctl -u kitsune-sensor.service -n 30 --no-pager
+```
+
+#### 3.7.3. Auditoría de *soak test* prolongado (`scripts/soak_telemetry.py`)
+
+Para certificar la poda $\mathcal{O}(1)$ de `incStatDB`, la estabilidad de `VmRSS` dentro de la cota de `2 GB` de la VM y el silencio absoluto `0 TX` durante sesiones prolongadas (2–4+ horas en desatendido), lanzar el colector ligero (*stdlib-only*):
+
+```bash
+# Ejecutar en tmux en LAB-KITSUNE-01 mientras corre kitsune-sensor.service
+python3 scripts/soak_telemetry.py \
+  --match "kitsune live" \
+  --interface ens192 \
+  --interval 30 \
+  --alerts-file /var/log/kitsune/alerts.ndjson \
+  --out /tmp/soak_lab_kitsune_01.ndjson
+```
+
+**Criterios de certificación (DoD `v0.6.0`):**
+* `passive_silence_ok: true` (`nic_tx_delta == 0` durante toda la ventana).
+* `peak_hwm_mb < 1536` con `rss_slope_kb_per_hour` estabilizado tras las fases de gracia (sin fuga lineal de memoria).
+* `nic_rx_dropped_delta == 0` y `kernel_drops == 0` en el registro `session_summary` al detener el servicio.
+
+---
 
 ## 4. Bloque C — Gobernanza GitHub Dual, Guardrails Anti-Regresión y CI
 

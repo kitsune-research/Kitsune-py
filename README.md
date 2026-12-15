@@ -32,6 +32,7 @@ This modernized repository addresses structural limitations of the legacy academ
 * **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `siem.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
 * **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735), pinned local runtime (`.python-version` on `3.11`), and CI verification across Python `3.10`–`3.12` on Linux and Windows.
 * **Zero-Friction CLI & Live Passive Sensor:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for live L2 `AF_PACKET` SPAN ingestion (`kitsune live`), offline streaming (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
+* **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/bpf.py     # Zero-dep cBPF compiler (libpcap/ctypes) & SO_ATTACH_FILTER
 * **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/live.py`):** Direct Linux `AF_PACKET` raw Ethernet ingestion (supporting 802.1Q VLAN tags, IPv4, ARP, and raw L2 fallback) with kernel `PACKET_STATISTICS` drop telemetry, `0 TX` passive silence audits, and streaming `NDJSON v1.0`, ArcSight `CEF:0`, and `CSV` export.
 * **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from `681.91` down to `0.9595`).
 * **State-Exhaustion DoS Resilience (NDSS Sec. VI):** Amortized `O(1)` pruning within `src/kitsune/features/afterimage.py` (`incStatDB`) to purge stale flow states (`w_i < epsilon`), bounding memory footprint under spoofed IP floods.
@@ -71,7 +72,8 @@ Kitsune-py/
 │       ├── da.py              # 3-layer denoising autoencoder with bounded clipping
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
-├── tests/                     # 54 deterministic unit, SIEM, live-capture & CLI tests (71% cov)
+├── deploy/                    # Hardened systemd unit (CAP_NET_RAW) & sensor env template
+├── tests/                     # 60 deterministic unit, BPF, SIEM, live-capture & CLI tests (72% cov)
 ├── scripts/                   # Cross-engine benchmarks, SPAN audit & OT Modbus/TCP tools
 ├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
 ├── CHANGELOG.md               # Release history from v0.2.0 through v0.5.0
@@ -215,6 +217,7 @@ sudo .venv/bin/kitsune live \
 | `--burn-in` | `int` | `200` | Initial calibration samples discarded to skip SGD convergence transients |
 | `--k-risk` | `float` | `3.0902` | Log-normal tail multiplier `k` (`3.0902` targets `FPR <= 10^-3`) |
 | `--min-sigma-log` | `float` | `0.0` | Optional lower floor for `sigma_log` to prevent jitter FPs on hyper-periodic SCADA traffic (e.g. `0.15`) |
+| `--bpf` | `str` | `None` | Optional kernel-space cBPF filter via `SO_ATTACH_FILTER` (e.g. `'(tcp port 502) or (vlan and tcp port 502)'`) |
 | `--tau` | `float` | `None` | Optional fixed RMSE alert threshold (skips automatic calibration) |
 | `-m, --max-ae` | `int` | `10` | `corClust` maximum subspace dimension bound (`m <= 10`) |
 
@@ -298,7 +301,7 @@ Validated live on `enp3s0` (`PROMISC=ON`, no IP, `span-direction rx`) without in
 
 ## Testing & CI Pipeline
 
-The automated test suite (`54` deterministic tests, `71%` global coverage) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
+The automated test suite (`60` deterministic tests, `72%` global coverage) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, kernel cBPF compilation and `SO_ATTACH_FILTER` attachment, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
