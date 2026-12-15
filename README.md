@@ -32,7 +32,6 @@ This modernized repository addresses structural limitations of the legacy academ
 * **Canonical `src-layout` Package Architecture:** Cleanly decoupled modular hierarchy under `src/kitsune/` (`__main__.py`, `cli.py`, `engine.py`, `metrics.py`, `siem.py`, `threshold.py`, `features/`, `model/`), exposing `from kitsune import Kitsune` as an installable core library ready for service wrappers.
 * **Deterministic Dependency Resolution (`uv.lock`):** Reproducible cross-platform dependency graph managed with **Astral `uv`** (PEP 621 / PEP 735), pinned local runtime (`.python-version` on `3.11`), and CI verification across Python `3.10`–`3.12` on Linux and Windows.
 * **Zero-Friction CLI & Live Passive Sensor:** Native subcommands powered by Typer and Rich (`kitsune` and `python -m kitsune`) for live L2 `AF_PACKET` SPAN ingestion (`kitsune live`), offline streaming (`kitsune run`), visual demonstrations (`kitsune demo`), and automated forensic evaluation (`kitsune eval`).
-* **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/bpf.py     # Zero-dep cBPF compiler (libpcap/ctypes) & SO_ATTACH_FILTER
 * **Zero-Copy Pure-Python Live Capture (`src/kitsune/features/live.py`):** Direct Linux `AF_PACKET` raw Ethernet ingestion (supporting 802.1Q VLAN tags, IPv4, ARP, and raw L2 fallback) with kernel `PACKET_STATISTICS` drop telemetry, `0 TX` passive silence audits, and streaming `NDJSON v1.0`, ArcSight `CEF:0`, and `CSV` export.
 * **Defensive Numerical Normalization:** Hardened `src/kitsune/model/da.py` against gradient saturation on unobserved packet bursts via bounded clipping (`clip(x, -1.0, 2.0)`), eliminating catastrophic RMSE explosions (reducing peak baseline residue from `681.91` down to `0.9595`).
 * **State-Exhaustion DoS Resilience (NDSS Sec. VI):** Amortized `O(1)` pruning within `src/kitsune/features/afterimage.py` (`incStatDB`) to purge stale flow states (`w_i < epsilon`), bounding memory footprint under spoofed IP floods.
@@ -65,6 +64,7 @@ Kitsune-py/
 │   ├── features/
 │   │   ├── afterimage.py      # Damped incremental statistics & O(1) state pruning
 │   │   ├── extractor.py       # Offline packet parser & R^100 feature vector builder
+│   │   ├── bpf.py             # Zero-dep cBPF compiler (libpcap/ctypes) & SO_ATTACH_FILTER
 │   │   ├── live.py            # Pure-Python Linux AF_PACKET L2 sensor & kernel drop telemetry
 │   │   └── netstat.py         # MAC/IP/Socket channel state tracker
 │   └── model/
