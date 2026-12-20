@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.6.0] - 2026-12-20
+
 ### Added
 - **Block 4B Passive SPAN Field Validation & Governance Docs (`docs/acta-bloque-4b.md`, `docs/lessons-learned-and-backlog.md`, `docs/DOC-OPS-KITSUNE-FIELD-01.md`):**
   - Certified end-to-end hardware SPAN capture on `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP) with zero transmitted packets (`tx_delta: 0`, `nic_tx_delta: 0`, `passive_silence_ok: true`) and `kernel_drops: 0`.
@@ -23,10 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added zero-dependency cBPF compilation via `ctypes`/`libpcap` (`compile_bpf`) and kernel socket attachment via `SO_ATTACH_FILTER` (`attach_bpf`) executed strictly before `bind()` in `AFPacketCapture`.
   - Added line-buffered telemetry output (`buffering=1`) on `kitsune live --out` for immediate SIEM alert flushing in `--alerts-only` mode.
 - **Least-Privilege Sensor Deployment & Soak Telemetry (`deploy/`, `scripts/soak_telemetry.py`):**
-  - Added hardened `systemd` unit (`deploy/kitsune-sensor.service`) and environment template (`deploy/kitsune-sensor.env.example`) using `AmbientCapabilities=CAP_NET_RAW`, `ProtectSystem=strict`, `MemoryMax=1536M`, and graceful `SIGTERM` summary flushing.
-  - Added stdlib-only soak-test collector (`scripts/soak_telemetry.py`) auditing `/proc` (`VmRSS`, `VmHWM`, OLS RSS slope in KB/h, CPU %) and `sysfs` passive silence (`nic_tx_delta == 0`).
-- **Deterministic Test Coverage Expansion (`60` tests, `72%` global coverage):**
-  - Added portable unit suites (`test_bpf.py`, `test_siem.py`, `test_threshold_guard.py`, `test_cli_live.py`, `test_cli_batch.py`, `test_live_afpacket.py`), reaching `100%` coverage on `threshold.py` and `features/live.py`, `98%` on `siem.py`, `97%` on `features/bpf.py`, and `69%` on `cli.py`.
+  - Added hardened `systemd` unit (`deploy/kitsune-sensor.service`) and environment template (`deploy/kitsune-sensor.env.example`) using `AmbientCapabilities=CAP_NET_RAW`, `RestrictAddressFamilies=AF_PACKET AF_NETLINK ...`, `ProtectSystem=strict`, `MemoryMax=1536M`, and graceful `SIGTERM` summary flushing (`BK-4B-01`).
+  - Added stdlib-only soak-test collector (`scripts/soak_telemetry.py`) auditing `/proc` (`VmRSS`, `VmHWM`, global & post-`--warmup-sec` steady-state OLS RSS slope in KB/h, CPU %), `sysfs` passive silence (`nic_tx_delta == 0`), and self-contained closing `soak_summary` NDJSON persistence (`BK-4B-03`, `BK-4B-04`).
+- **Deterministic Test Coverage Expansion (`65` tests, portable Linux & Windows CI):**
+  - Added portable unit suites (`test_bpf.py`, `test_siem.py`, `test_threshold_guard.py`, `test_cli_live.py`, `test_cli_batch.py`, `test_live_afpacket.py`, `test_soak_telemetry.py`), including quoted `--bpf`/`--format`/`--out` CLI help verification (`BK-4B-05`).
 
 ### Changed
 - Upgraded GitHub Actions CI workflow (`.github/workflows/ci.yml`) to `actions/checkout@v7` and `astral-sh/setup-uv@v9.0.0`, removing Node.js 20 deprecation warnings and cleaning duplicate CLI entrypoint checks.
@@ -121,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/kitsune-research/Kitsune-py/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kitsune-research/Kitsune-py/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kitsune-research/Kitsune-py/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kitsune-research/Kitsune-py/compare/v0.3.0...v0.3.1

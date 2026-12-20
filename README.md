@@ -1,4 +1,4 @@
-# Kitsune NIDS (v0.5.0)
+# Kitsune NIDS (v0.6.0)
 ### Unsupervised Online Network Intrusion Detection via Ensembles of Autoencoders
 
 [![Kitsune NIDS Core CI](https://github.com/kitsune-research/Kitsune-py/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kitsune-research/Kitsune-py/actions/workflows/ci.yml)
@@ -7,7 +7,7 @@
 [![NumPy 2.x](https://img.shields.io/badge/NumPy-2.x%20Ready-013243.svg?logo=numpy&logoColor=white)](https://numpy.org/)
 [![Paper: NDSS 2018](https://img.shields.io/badge/Paper-NDSS%202018-red.svg)](https://doi.org/10.14722/ndss.2018.23204)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Changelog](https://img.shields.io/badge/Changelog-v0.5.0-brightgreen.svg)](CHANGELOG.md)
+[![Changelog](https://img.shields.io/badge/Changelog-v0.6.0-brightgreen.svg)](CHANGELOG.md)
 
 *Plug-and-play network anomaly detector executing incremental feature extraction in `O(1)` and ensemble inference bounded by `O(k^2)`.*
 
@@ -20,7 +20,7 @@ Based on the foundational research paper:
 > Y. Mirsky, T. Doitshman, Y. Elovici, and A. Shabtai, *"Kitsune: An Ensemble of Autoencoders for Online Network Intrusion Detection"*, **Network and Distributed System Security Symposium (NDSS 2018)**.  
 > https://dx.doi.org/10.14722/ndss.2018.23204
 
-> **What's New in `v0.5.0`:** Native live passive SPAN/TAP sensing via [`kitsune live`](#4-live-passive-span-sensor-kitsune-live) (`AF_PACKET`, `802.1Q` VLAN, `0 TX` / `0 drops` kernel telemetry, streaming `NDJSON`/`CSV`) and certified OT/SCADA Modbus/TCP hardware benchmarks (`AUC = 1.0000` Rogue Station, `AUC = 0.9975` Stealth HMI Spoofing). See the full release history in [CHANGELOG.md](CHANGELOG.md).
+> **What's New in `v0.6.0`:** Kernel-space cBPF filtering (`kitsune live --bpf`), low-variance calibration guard (`--min-sigma-log`), normalized SIEM `NDJSON v1.0` / ArcSight `CEF:0` telemetry, hardened least-privilege `systemd` deployment (`CAP_NET_RAW` + `AF_NETLINK`), self-contained soak-test auditing (`--warmup-sec` + NDJSON `soak_summary`), and Block 4B passive SPAN field certification (`0 TX`, `0 kernel_drops`, SHA-256 chain of custody). See the full release history in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -76,7 +76,7 @@ Kitsune-py/
 ├── tests/                     # 60 deterministic unit, BPF, SIEM, live-capture & CLI tests (72% cov)
 ├── scripts/                   # Cross-engine benchmarks, SPAN audit & OT Modbus/TCP tools
 ├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
-├── CHANGELOG.md               # Release history from v0.2.0 through v0.5.0
+├── CHANGELOG.md               # Release history from v0.2.0 through v0.6.0
 ├── pyproject.toml             # PEP 621 / PEP 735 build & dependency specification
 └── uv.lock                    # Cross-platform deterministic dependency lockfile
 ```
