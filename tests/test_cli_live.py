@@ -302,3 +302,14 @@ def test_live_cli_handles_capture_exceptions(
     result = runner.invoke(app, ["live", "-i", "enp3s0", "--tau", "0.5"])
     assert result.exit_code == 1
     assert expected_msg in _strip_ansi(result.output)
+
+
+def test_live_cli_help_documents_quoted_bpf_and_format() -> None:
+    res = runner.invoke(app, ["live", "--help"])
+    assert res.exit_code == 0
+    lines = [line.strip(" │|") for line in _strip_ansi(res.output).splitlines()]
+    normalized = " ".join(" ".join(lines).split())
+    assert "--format" in normalized
+    assert "--out" in normalized
+    assert "--bpf" in normalized
+    assert '"(tcp port 502) or (vlan and tcp port 502)"' in normalized

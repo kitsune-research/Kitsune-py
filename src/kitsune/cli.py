@@ -583,13 +583,13 @@ def live_command(
         None,
         "--out",
         "-o",
-        help="Optional output file for streaming telemetry/alerts (NDJSON, CEF, or CSV).",
+        help="Optional output file for streaming telemetry/alerts (pair with --format ndjson|cef|csv).",
     ),
     out_format: str = typer.Option(
         "ndjson",
         "--format",
         "-f",
-        help="Output serialisation format: 'ndjson', 'cef', or 'csv'.",
+        help="Output serialisation format for --out: 'ndjson', 'cef', or 'csv'.",
     ),
     alerts_only: bool = typer.Option(
         False,
@@ -645,7 +645,7 @@ def live_command(
     bpf_filter: Optional[str] = typer.Option(
         None,
         "--bpf",
-        help="Optional kernel-space BPF filter (e.g. '(tcp port 502) or (vlan and tcp port 502)').",
+        help='Optional kernel-space BPF filter; quote in shell/systemd (e.g. --bpf "(tcp port 502) or (vlan and tcp port 502)").',
     ),
 ) -> None:
     """
