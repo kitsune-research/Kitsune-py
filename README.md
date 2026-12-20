@@ -73,8 +73,8 @@ Kitsune-py/
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
 ├── deploy/                    # Hardened systemd unit (CAP_NET_RAW) & sensor env template
-├── tests/                     # 60 deterministic unit, BPF, SIEM, live-capture & CLI tests (72% cov)
-├── scripts/                   # Cross-engine benchmarks, SPAN audit & OT Modbus/TCP tools
+├── tests/                     # 65 deterministic unit, BPF, SIEM, soak, live-capture & CLI tests
+├── scripts/                   # Cross-engine benchmarks, SPAN/soak audit & OT Modbus/TCP tools
 ├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
 ├── CHANGELOG.md               # Release history from v0.2.0 through v0.6.0
 ├── pyproject.toml             # PEP 621 / PEP 735 build & dependency specification
@@ -103,9 +103,10 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`PROD-04`: Guía de Despliegue en Producción y Gobernanza BCP](docs/DOC-GRD-KITSUNE-PROD-04.md): Patrones de ingesta pasiva fuera de banda (SPAN, TAP físico y VPC Mirroring), integración SIEM en formato CEF/JSON, mitigación de baseline poisoning y plantillas de servicio.
 * [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
 * [`OT-06`: Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md): Ingesta pasiva en vivo por `AF_PACKET` (`0 drops`, `0 TX`), detección de intrusión Modbus/TCP (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación MAC/IP de HMI (`AUC = 0.9975`).
-- [`FIELD-01`: Manual Práctico de Campo (`LAB-LNX-02`, SPAN Pasivo y Gobernanza CI)](docs/DOC-OPS-KITSUNE-FIELD-01.md): Runbook operativo consolidado de interfaz promiscua `0 TX`, disciplina `uv`, calibración `kitsune live` y flujo dual `origin`/`upstream`.
-- [`ACTA-4B`: Acta de Validación de Campo — Bloque 4B (SPAN Pasivo + Soak Test)](docs/acta-bloque-4b.md): Certificación extremo a extremo en `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP, `0 TX`, `kernel_drops: 0`), custodia SHA-256 y *soak* de 300 s (`~161.4 MiB` RSS).
-- [`BACKLOG-4B`: Lecciones Aprendidas y Backlog Técnico (Pre-`v0.6.0`)](docs/lessons-learned-and-backlog.md): Análisis de causa raíz de campo (ESXi `vSwitch`, `AF_NETLINK`, ruido L2/STP, `nic_rx_dropped` vs. `kernel_drops`, *warm-up* RSS) y parches priorizados (`BK-4B-01`–`BK-4B-06`).
+* [`FIELD-01`: Manual Práctico de Campo (`LAB-LNX-02`, SPAN Pasivo y Gobernanza CI)](docs/DOC-OPS-KITSUNE-FIELD-01.md): Runbook operativo consolidado de interfaz promiscua `0 TX`, disciplina `uv`, calibración `kitsune live` y flujo dual `origin`/`upstream`.
+* [`ACTA-4B`: Acta de Validación de Campo — Bloque 4B (SPAN Pasivo + Soak Test)](docs/acta-bloque-4b.md): Certificación extremo a extremo en `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP, `0 TX`, `kernel_drops: 0`), custodia SHA-256 y *soak* de 300 s (`~161.4 MiB` RSS).
+* [`BACKLOG-4B`: Lecciones Aprendidas y Backlog Técnico (Pre-`v0.6.0`)](docs/lessons-learned-and-backlog.md): Análisis de causa raíz de campo (ESXi `vSwitch`, `AF_NETLINK`, ruido L2/STP, `nic_rx_dropped` vs. `kernel_drops`, *warm-up* RSS) y parches priorizados (`BK-4B-01`–`BK-4B-06`).
+
 ---
 
 ## Quickstart & Installation
@@ -218,7 +219,7 @@ sudo .venv/bin/kitsune live \
 | `--burn-in` | `int` | `200` | Initial calibration samples discarded to skip SGD convergence transients |
 | `--k-risk` | `float` | `3.0902` | Log-normal tail multiplier `k` (`3.0902` targets `FPR <= 10^-3`) |
 | `--min-sigma-log` | `float` | `0.0` | Optional lower floor for `sigma_log` to prevent jitter FPs on hyper-periodic SCADA traffic (e.g. `0.15`) |
-| `--bpf` | `str` | `None` | Optional kernel-space cBPF filter via `SO_ATTACH_FILTER` (e.g. `'(tcp port 502) or (vlan and tcp port 502)'`) |
+| `--bpf` | `str` | `None` | Optional kernel-space cBPF filter via `SO_ATTACH_FILTER`; quote in shell/systemd (e.g. `"(tcp port 502) or (vlan and tcp port 502)"`) |
 | `--tau` | `float` | `None` | Optional fixed RMSE alert threshold (skips automatic calibration) |
 | `-m, --max-ae` | `int` | `10` | `corClust` maximum subspace dimension bound (`m <= 10`) |
 
@@ -302,14 +303,14 @@ Validated live on `enp3s0` (`PROMISC=ON`, no IP, `span-direction rx`) without in
 
 ## Testing & CI Pipeline
 
-The automated test suite (`60` deterministic tests, `72%` global coverage) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, kernel cBPF compilation and `SO_ATTACH_FILTER` attachment, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
+The automated test suite (`65` deterministic tests) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, kernel cBPF compilation and `SO_ATTACH_FILTER` attachment, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, soak-test telemetry (`soak_telemetry.py`), and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing
 ```
 
 Field validation and OT/SCADA scripts under `scripts/`:
-* **SPAN Hardware Audit:** [`scripts/verify_span.sh`](scripts/verify_span.sh) (passive L2 sensor check) and [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup).
+* **SPAN Hardware & Soak Audit:** [`scripts/verify_span.sh`](scripts/verify_span.sh) (passive L2 sensor check), [`scripts/prep_injector.sh`](scripts/prep_injector.sh) (isolated replay node setup), and [`scripts/soak_telemetry.py`](scripts/soak_telemetry.py) (stdlib-only RSS/CPU/passive-silence soak collector with `--warmup-sec` and NDJSON `soak_summary`).
 * **OT/SCADA Modbus/TCP Benchmarks:** [`scripts/ot_modbus_injector.py`](scripts/ot_modbus_injector.py), [`scripts/ot_modbus_stealth_injector.py`](scripts/ot_modbus_stealth_injector.py), [`scripts/audit_ot_modbus.py`](scripts/audit_ot_modbus.py), [`scripts/audit_ot_stealth.py`](scripts/audit_ot_stealth.py), and [`scripts/plot_live_span_ot.py`](scripts/plot_live_span_ot.py).
 
 All pull requests and commits to `main` must pass the multi-platform matrix CI workflow (`.github/workflows/ci.yml`), powered by `actions/checkout@v7`, `astral-sh/setup-uv@v9.0.0`, `uv sync --locked`, and automated CLI/module entrypoint verification (`kitsune --help`, `python -m kitsune --help`, and `kitsune live --help`):
