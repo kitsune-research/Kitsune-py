@@ -2,8 +2,8 @@
 """
 Kitsune NIDS: Lightweight Soak-Test Telemetry Collector (Linux /proc + sysfs).
 
-Audits memory stability (VmRSS, VmHWM, RSS growth slope in KB/h), CPU usage,
-and strict passive silence (NIC TX delta == 0) while ``kitsune live`` runs
+Audits memory stability (VmRSS, VmHWM, global & steady-state RSS growth slope in KB/h),
+CPU usage, and strict passive silence (NIC TX delta == 0) while ``kitsune live`` runs
 continuously on a constrained sensor VM (e.g., LAB-KITSUNE-01, 2 GB RAM).
 
 Zero third-party dependencies (Python stdlib only).
@@ -18,14 +18,24 @@ import signal
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
+
+
+def _get_clk_tck() -> float:
+    """Returns OS clock ticks per second (Linux sysconf with portable fallback)."""
+    if hasattr(os, "sysconf") and "SC_CLK_TCK" in getattr(os, "sysconf_names", {}):
+        return float(os.sysconf(os.sysconf_names["SC_CLK_TCK"]))
+    return 100.0
 
 
 def find_pid_by_match(pattern: str) -> Optional[int]:
     """Finds the newest running PID whose /proc/<pid>/cmdline contains pattern."""
     self_pid = os.getpid()
     matches: list[int] = []
-    for entry in Path("/proc").iterdir():
+    proc_root = Path("/proc")
+    if not proc_root.exists():
+        return None
+    for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
         pid = int(entry.name)
@@ -93,7 +103,7 @@ def read_nic_stats(interface: str) -> Dict[str, Optional[int]]:
     return out
 
 
-def compute_rss_slope_kb_per_hour(points: list[Tuple[float, int]]) -> float:
+def compute_rss_slope_kb_per_hour(points: Sequence[Tuple[float, int]]) -> float:
     """Computes OLS linear slope of VmRSS (KB) over elapsed time (KB/hour)."""
     n = len(points)
     if n < 2:
@@ -108,7 +118,23 @@ def compute_rss_slope_kb_per_hour(points: list[Tuple[float, int]]) -> float:
     return slope_per_sec * 3600.0
 
 
-def main() -> int:
+def compute_steady_state_rss_slope(
+    points: Sequence[Tuple[float, int]],
+    warmup_sec: float,
+) -> Tuple[int, Optional[float]]:
+    """Computes post-warmup OLS RSS slope (KB/hour) excluding cold-start samples.
+
+    Returns ``(steady_state_samples, slope_kb_per_hour)``. When fewer than 2 samples
+    have ``elapsed_sec >= warmup_sec``, returns ``None`` for the slope so callers can
+    distinguish insufficient steady-state data from a true ``0.0`` plateau.
+    """
+    steady_points = [(t, rss) for t, rss in points if t >= warmup_sec]
+    if len(steady_points) < 2:
+        return len(steady_points), None
+    return len(steady_points), compute_rss_slope_kb_per_hour(steady_points)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Lightweight soak-test RSS/CPU/NIC telemetry collector for Kitsune NIDS."
     )
@@ -122,9 +148,18 @@ def main() -> int:
     parser.add_argument("--interface", "-i", type=str, default="ens192", help="Passive SPAN NIC to audit.")
     parser.add_argument("--interval", type=float, default=30.0, help="Sampling interval in seconds (default: 30).")
     parser.add_argument("--duration", type=float, default=0.0, help="Max duration in seconds (0 = until exit/Ctrl+C).")
+    parser.add_argument(
+        "--warmup-sec",
+        type=float,
+        default=60.0,
+        help="Initial warm-up window in seconds excluded from steady-state RSS slope (default: 60).",
+    )
     parser.add_argument("--out", "-o", type=Path, required=True, help="Output NDJSON telemetry file.")
     parser.add_argument("--alerts-file", type=Path, default=None, help="Optional alerts NDJSON file to count lines.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if args.warmup_sec < 0.0:
+        parser.error("--warmup-sec must be >= 0")
 
     pid = args.pid if args.pid is not None else find_pid_by_match(args.match)
     if pid is None:
@@ -140,7 +175,7 @@ def main() -> int:
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
 
-    clk_tck = float(os.sysconf(os.sysconf_names["SC_CLK_TCK"]))
+    clk_tck = _get_clk_tck()
     start_mono = time.monotonic()
     nic_start = read_nic_stats(args.interface)
     prev_ticks = read_proc_cpu_ticks(pid)
@@ -201,6 +236,7 @@ def main() -> int:
             peak_hwm_kb = max(peak_hwm_kb, mem["vm_hwm_kb"], mem["vm_rss_kb"])
 
             sample = {
+                "record_type": "soak_sample",
                 "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "elapsed_sec": round(elapsed, 2),
                 "pid": pid,
@@ -226,29 +262,51 @@ def main() -> int:
                     stop = True
                     break
 
-    total_elapsed = time.monotonic() - start_mono
-    slope_kb_h = compute_rss_slope_kb_per_hour(rss_points)
-    init_rss = rss_points[0][1] if rss_points else 0
-    final_rss = rss_points[-1][1] if rss_points else 0
-    final_tx_delta = (
-        last_nic["tx_packets"] - nic_start["tx_packets"]
-        if last_nic["tx_packets"] is not None and nic_start["tx_packets"] is not None
-        else None
-    )
+        total_elapsed = time.monotonic() - start_mono
+        slope_kb_h = compute_rss_slope_kb_per_hour(rss_points)
+        steady_samples, steady_slope_kb_h = compute_steady_state_rss_slope(rss_points, args.warmup_sec)
+        init_rss = rss_points[0][1] if rss_points else 0
+        final_rss = rss_points[-1][1] if rss_points else 0
+        final_tx_delta = (
+            last_nic["tx_packets"] - nic_start["tx_packets"]
+            if last_nic["tx_packets"] is not None and nic_start["tx_packets"] is not None
+            else None
+        )
+        final_rx_delta = (
+            last_nic["rx_packets"] - nic_start["rx_packets"]
+            if last_nic["rx_packets"] is not None and nic_start["rx_packets"] is not None
+            else None
+        )
+        final_rx_drop_delta = (
+            last_nic["rx_dropped"] - nic_start["rx_dropped"]
+            if last_nic["rx_dropped"] is not None and nic_start["rx_dropped"] is not None
+            else None
+        )
 
-    summary = {
-        "record_type": "soak_summary",
-        "pid": pid,
-        "interface": args.interface,
-        "samples": len(rss_points),
-        "elapsed_sec": round(total_elapsed, 2),
-        "initial_rss_mb": round(init_rss / 1024.0, 2),
-        "final_rss_mb": round(final_rss / 1024.0, 2),
-        "peak_hwm_mb": round(peak_hwm_kb / 1024.0, 2),
-        "rss_slope_kb_per_hour": round(slope_kb_h, 2),
-        "nic_tx_delta": final_tx_delta,
-        "passive_silence_ok": final_tx_delta == 0 if final_tx_delta is not None else None,
-    }
+        summary = {
+            "record_type": "soak_summary",
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "pid": pid,
+            "interface": args.interface,
+            "samples": len(rss_points),
+            "elapsed_sec": round(total_elapsed, 2),
+            "warmup_sec": round(args.warmup_sec, 2),
+            "steady_state_samples": steady_samples,
+            "initial_rss_mb": round(init_rss / 1024.0, 2),
+            "final_rss_mb": round(final_rss / 1024.0, 2),
+            "peak_hwm_mb": round(peak_hwm_kb / 1024.0, 2),
+            "rss_slope_kb_per_hour": round(slope_kb_h, 2),
+            "steady_state_rss_slope_kb_per_hour": (
+                round(steady_slope_kb_h, 2) if steady_slope_kb_h is not None else None
+            ),
+            "nic_rx_delta": final_rx_delta,
+            "nic_rx_dropped_delta": final_rx_drop_delta,
+            "nic_tx_delta": final_tx_delta,
+            "passive_silence_ok": final_tx_delta == 0 if final_tx_delta is not None else None,
+        }
+        # Persist closing soak_summary in the NDJSON artifact for SHA-256 chain of custody (BK-4B-03)
+        fh.write(json.dumps(summary) + "\n")
+
     print(json.dumps(summary, indent=2))
     return 0
 
