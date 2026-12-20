@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Block 4B Passive SPAN Field Validation & Governance Docs (`docs/acta-bloque-4b.md`, `docs/lessons-learned-and-backlog.md`, `docs/DOC-OPS-KITSUNE-FIELD-01.md`):**
+  - Certified end-to-end hardware SPAN capture on `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP) with zero transmitted packets (`tx_delta: 0`, `nic_tx_delta: 0`, `passive_silence_ok: true`) and `kernel_drops: 0`.
+  - Recorded SHA-256 chain of custody for post-grace anomaly detection (`9,005` frames, `4,226` alerts, `tau: 0.141685`) and 300s soak telemetry (`4,686` frames, `15.84 fps`, steady-state RSS plateau at `~161.4 MiB`).
+  - Documented ESXi `vSwitch` uplink binding checks, `systemd` `AF_NETLINK` + quoted `--bpf` requirements, L2/STP SPAN filtering rules, and prioritized pre-`v0.6.0` backlog (`BK-4B-01` to `BK-4B-06`).
 - **Low-Variance Calibration Guard (`src/kitsune/threshold.py`, `kitsune live`):**
   - Added `--min-sigma-log` CLI floor option and `assess_baseline_variance()` with automatic warning when calibrated `sigma_log < 0.15`, mitigating jitter false positives on hyper-periodic SCADA polling baselines.
 - **SIEM Telemetry & Audit Formatters (`src/kitsune/siem.py`, `kitsune live`):**

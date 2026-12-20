@@ -44,7 +44,7 @@ ProtectHome=read-only
 ProtectControlGroups=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
-RestrictAddressFamilies=AF_PACKET AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_INET AF_INET6 AF_UNIX
 MemoryMax=1536M
 
 # Graceful SIGTERM flush so session_summary is written to NDJSON/CEF

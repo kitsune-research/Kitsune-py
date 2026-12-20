@@ -577,6 +577,16 @@ python3 scripts/soak_telemetry.py \
 * `peak_hwm_mb < 1536` con `rss_slope_kb_per_hour` estabilizado tras las fases de gracia (sin fuga lineal de memoria).
 * `nic_rx_dropped_delta == 0` y `kernel_drops == 0` en el registro `session_summary` al detener el servicio.
 
+
+#### 3.7.4. Hallazgos de campo y diagnóstico certificado (Bloque 4B)
+
+La validación de extremo a extremo sobre `LAB-KITSUNE-01` (commit `76507b2`, acta en `docs/acta-bloque-4b.md` y *backlog* en `docs/lessons-learned-and-backlog.md`) fija cuatro reglas operativas obligatorias para despliegues SPAN virtualizados:
+
+1. **Enlace físico vs. asignación de *vSwitch* en ESXi:** Que la NIC física de espejo muestre enlace `1000 Mbps UP` no garantiza tráfico en `ens192`. Verificar siempre en el hipervisor que el *uplink* físico esté explícitamente asignado a `vSwitch1` (`PG-SPAN-OT`, `VLAN 4095`, modo promiscuo en *Accept*) antes de depurar el sensor.
+2. **Endurecimiento `systemd` (`AF_NETLINK` y comillas en `--bpf`):** `RestrictAddressFamilies` debe incluir `AF_PACKET AF_NETLINK` (solo `AF_PACKET` bloquea consultas de interfaz al arranque). Usar siempre `--format ndjson --out <ruta>` y entrecomillar la expresión cBPF (`--bpf "(tcp port 502) or (vlan and tcp port 502)"`) para evitar rupturas de *tokenización* en `ExecStart`.
+3. **Separación de contadores (`kernel_drops` vs. `nic_rx_dropped`):** Un valor `kernel_drops: 0` en `session_summary` acredita que el anillo `AF_PACKET` y el motor `AfterImage`/`KitNET` no pierden tramas; si `soak_telemetry.py` reporta `nic_rx_dropped_delta > 0`, auditar el borde virtual del hipervisor (`e1000e` vs. `vmxnet3`, tramas `802.1Q`).
+4. **Lectura del *soak test* en arranque frío:** Evaluar la estabilidad de memoria sobre la meseta post-*warm-up* (`~161.4 MiB` frente a `MemoryMax=1536M` en el Bloque 4B) y no sobre la pendiente lineal global de ventanas cortas (5 min), donde domina la carga inicial de Python/NumPy/KitNET.
+
 ---
 
 ## 4. Bloque C — Gobernanza GitHub Dual, Guardrails Anti-Regresión y CI

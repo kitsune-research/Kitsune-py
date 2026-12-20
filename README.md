@@ -104,7 +104,8 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`SPAN-05`: Certificación Física en Banco Hardware SPAN de 3 Nodos](docs/physical_span_testbed.md): Validación sobre FortiGate 30E (`sw0`), silencio pasivo (`0 TX`), fidelidad 1:1 Mirai (`r = 0.7175`) y scripts [`scripts/verify_span.sh`](scripts/verify_span.sh) y [`scripts/prep_injector.sh`](scripts/prep_injector.sh).
 * [`OT-06`: Validación Live SPAN (`kitsune live`) y Benchmark OT/SCADA Modbus/TCP](docs/live_span_ot_benchmark.md): Ingesta pasiva en vivo por `AF_PACKET` (`0 drops`, `0 TX`), detección de intrusión Modbus/TCP (`AUC = 1.0000`) y prueba de frontera sigilosa con suplantación MAC/IP de HMI (`AUC = 0.9975`).
 - [`FIELD-01`: Manual Práctico de Campo (`LAB-LNX-02`, SPAN Pasivo y Gobernanza CI)](docs/DOC-OPS-KITSUNE-FIELD-01.md): Runbook operativo consolidado de interfaz promiscua `0 TX`, disciplina `uv`, calibración `kitsune live` y flujo dual `origin`/`upstream`.
-
+- [`ACTA-4B`: Acta de Validación de Campo — Bloque 4B (SPAN Pasivo + Soak Test)](docs/acta-bloque-4b.md): Certificación extremo a extremo en `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP, `0 TX`, `kernel_drops: 0`), custodia SHA-256 y *soak* de 300 s (`~161.4 MiB` RSS).
+- [`BACKLOG-4B`: Lecciones Aprendidas y Backlog Técnico (Pre-`v0.6.0`)](docs/lessons-learned-and-backlog.md): Análisis de causa raíz de campo (ESXi `vSwitch`, `AF_NETLINK`, ruido L2/STP, `nic_rx_dropped` vs. `kernel_drops`, *warm-up* RSS) y parches priorizados (`BK-4B-01`–`BK-4B-06`).
 ---
 
 ## Quickstart & Installation
