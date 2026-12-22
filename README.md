@@ -73,7 +73,7 @@ Kitsune-py/
 │       ├── kitnet.py          # Two-layer O(k^2) online autoencoder ensemble
 │       └── utils.py           # Numerical activations & helper routines
 ├── deploy/                    # Hardened systemd unit (CAP_NET_RAW) & sensor env template
-├── tests/                     # 65 deterministic unit, BPF, SIEM, soak, live-capture & CLI tests
+├── tests/                     # 69 deterministic unit, BPF, SIEM, soak, live-capture & CLI tests
 ├── scripts/                   # Cross-engine benchmarks, SPAN/soak audit & OT Modbus/TCP tools
 ├── docs/                      # Architecture memos, GRD/EQF-7 corpus & live SPAN benchmarks
 ├── CHANGELOG.md               # Release history from v0.2.0 through v0.6.0
@@ -106,6 +106,7 @@ Engineers comparing this implementation against the foundational NDSS 2018 paper
 * [`FIELD-01`: Manual Práctico de Campo (`LAB-LNX-02`, SPAN Pasivo y Gobernanza CI)](docs/DOC-OPS-KITSUNE-FIELD-01.md): Runbook operativo consolidado de interfaz promiscua `0 TX`, disciplina `uv`, calibración `kitsune live` y flujo dual `origin`/`upstream`.
 * [`ACTA-4B`: Acta de Validación de Campo — Bloque 4B (SPAN Pasivo + Soak Test)](docs/acta-bloque-4b.md): Certificación extremo a extremo en `LAB-KITSUNE-01` (`ens192`, `802.1Q` + Modbus/TCP, `0 TX`, `kernel_drops: 0`), custodia SHA-256 y *soak* de 300 s (`~161.4 MiB` RSS).
 * [`BACKLOG-4B`: Lecciones Aprendidas y Backlog Técnico (Pre-`v0.6.0`)](docs/lessons-learned-and-backlog.md): Análisis de causa raíz de campo (ESXi `vSwitch`, `AF_NETLINK`, ruido L2/STP, `nic_rx_dropped` vs. `kernel_drops`, *warm-up* RSS) y parches priorizados (`BK-4B-01`–`BK-4B-06`).
+* [`SPEC-SANITIZE-01`: Especificación Técnica de `kitsune sanitize` (Planificado `v0.7.0`)](docs/SPEC-SANITIZE-01.md): Diseño de anonimización/seudonimización local de PCAPs alineado con RFC 6235/6598, IEEE 802 LAA, ISO/IEC 20889/27037, NIST SP 800-86, RGPD/ENISA y NIS2, con invariancia matemática sobre `AfterImage`/`KitNET`.
 
 ---
 
@@ -303,7 +304,7 @@ Validated live on `enp3s0` (`PROMISC=ON`, no IP, `span-direction rx`) without in
 
 ## Testing & CI Pipeline
 
-The automated test suite (`65` deterministic tests) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, kernel cBPF compilation and `SO_ATTACH_FILTER` attachment, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, soak-test telemetry (`soak_telemetry.py`), and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
+The automated test suite (`69` deterministic tests) covers incremental damped statistics, correlation clustering, stochastic autoencoder training, log-normal calibration and low-variance guards, kernel cBPF compilation and `SO_ATTACH_FILTER` attachment, SIEM `NDJSON v1.0`/`CEF:0` formatting, memory pruning, forensic metrics, live `AF_PACKET`/L2/802.1Q parsing, soak-test telemetry (`soak_telemetry.py`), and Windows/Linux CLI portability (`cp1252` & ANSI-safe output):
 
 ```bash
 uv run pytest tests/ -v --tb=short --cov=kitsune --cov-report=term-missing

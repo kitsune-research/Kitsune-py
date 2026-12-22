@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **NIC Edge-Drop Visibility (`BK-4B-06`, `src/kitsune/features/live.py`, `src/kitsune/siem.py`, `src/kitsune/cli.py`):**
+  - Added portable `sysfs` `rx_dropped` counter reading (`read_interface_rx_dropped`) with safe reset clamping (`max(0, end - start)`) and `None`/`N/A` fallback on non-Linux hosts.
+  - Exposed `nic_rx_dropped_delta` in closing `session_summary` (`NDJSON v1.0`) and `KITSUNE-HEALTH-001` (`CEF:0` `cs4` / `cs4Label=NicRxDroppedDelta`, intermediate severity `3` preserving `tx_delta` and `kernel_drops` precedence).
+  - Added an explicit CLI warning in `kitsune live` when `nic_rx_dropped_delta > 0` while `kernel_drops == 0` to surface hypervisor/NIC/vSwitch edge drops automatically (`69` deterministic tests).
+- **Local PCAP Sanitizer Specification (`docs/SPEC-SANITIZE-01.md`):**
+  - Published the formal `v0.7.0` design specification for `kitsune sanitize` aligned with IETF RFC 6235/6598, IEEE 802 LAA, ISO/IEC 20889/27037, NIST SP 800-86, GDPR/ENISA, and NIS2/IEC 62443, defining exact `AfterImage`/`KitNET` RMSE invariance criteria and *fail-closed* `leak_check` verification.
+
 ---
 
 ## [0.6.0] - 2026-12-20
