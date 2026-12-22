@@ -178,3 +178,18 @@ def test_afpacket_capture_lifecycle_stats_and_timeouts(
     assert created_sockets[0].bound == ("enp3s0", 0)
     assert created_sockets[0].timeout == 0.25
     assert created_sockets[0].closed is True
+
+
+def test_read_interface_rx_dropped_portable(tmp_path) -> None:
+    from kitsune.features.live import read_interface_rx_dropped
+
+    stats_dir = tmp_path / "ens192" / "statistics"
+    stats_dir.mkdir(parents=True)
+    counter_file = stats_dir / "rx_dropped"
+    counter_file.write_text("42\n", encoding="utf-8")
+    assert read_interface_rx_dropped("ens192", sysfs_root=tmp_path) == 42
+
+    counter_file.write_text("not-an-int\n", encoding="utf-8")
+    assert read_interface_rx_dropped("ens192", sysfs_root=tmp_path) is None
+
+    assert read_interface_rx_dropped("missing0", sysfs_root=tmp_path) is None

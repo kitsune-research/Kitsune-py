@@ -313,3 +313,140 @@ def test_live_cli_help_documents_quoted_bpf_and_format() -> None:
     assert "--out" in normalized
     assert "--bpf" in normalized
     assert '"(tcp port 502) or (vlan and tcp port 502)"' in normalized
+
+
+def test_live_cli_warns_on_nic_rx_dropped_when_kernel_drops_zero(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    base_ts = 1733990400.0
+    frames: List[Tuple[bytes, float]] = [
+        (_make_tcp_frame(seq=i + 1), base_ts + 0.01 * (i + 1)) for i in range(12)
+    ]
+
+    tx_reads = iter([100, 100])
+    rx_drop_reads = iter([10, 12])
+    monkeypatch.setattr(
+        "kitsune.features.live.AFPacketCapture",
+        _make_fake_capture_cls(frames, drops=0),
+    )
+    monkeypatch.setattr(
+        "kitsune.features.live.read_interface_tx_packets",
+        lambda _iface: next(tx_reads, 100),
+    )
+    monkeypatch.setattr(
+        "kitsune.features.live.read_interface_rx_dropped",
+        lambda _iface: next(rx_drop_reads, 12),
+    )
+
+    out_file = tmp_path / "edge_drop.ndjson"
+    result = runner.invoke(
+        app,
+        [
+            "live",
+            "-i",
+            "ens192",
+            "--format",
+            "ndjson",
+            "--out",
+            str(out_file),
+            "--tau",
+            "0.5",
+            "--fm-grace",
+            "3",
+            "--ad-grace",
+            "4",
+        ],
+    )
+    assert result.exit_code == 0
+
+    lines = [line.strip(" │|") for line in _strip_ansi(result.output).splitlines()]
+    normalized = " ".join(" ".join(lines).split())
+    assert "NIC RX Dropped (sysfs)" in normalized
+    assert "2 pkts" in normalized
+    assert "WARNING: NIC/driver reported 2 rx_dropped packets (sysfs) while AF_PACKET kernel_drops=0." in normalized
+
+    records = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines()]
+    summary = records[-1]
+    assert summary["event_type"] == "session_summary"
+    assert summary["kernel_drops"] == 0
+    assert summary["nic_rx_dropped_delta"] == 2
+    assert summary["passive_silence_ok"] is True
+
+
+def test_live_cli_clamps_nic_rx_dropped_reset_and_handles_missing_sysfs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    base_ts = 1733990400.0
+    frames: List[Tuple[bytes, float]] = [
+        (_make_tcp_frame(seq=i + 1), base_ts + 0.01 * (i + 1)) for i in range(10)
+    ]
+
+    # Case 1: interface counter reset (end < start) -> clamped to 0, no warning
+    tx_reads = iter([0, 0])
+    rx_drop_reads = iter([50, 5])
+    monkeypatch.setattr(
+        "kitsune.features.live.AFPacketCapture",
+        _make_fake_capture_cls(frames, drops=0),
+    )
+    monkeypatch.setattr(
+        "kitsune.features.live.read_interface_tx_packets",
+        lambda _iface: next(tx_reads, 0),
+    )
+    monkeypatch.setattr(
+        "kitsune.features.live.read_interface_rx_dropped",
+        lambda _iface: next(rx_drop_reads, 5),
+    )
+
+    out_reset = tmp_path / "reset.ndjson"
+    res_reset = runner.invoke(
+        app,
+        [
+            "live",
+            "-i",
+            "ens192",
+            "--format",
+            "ndjson",
+            "--out",
+            str(out_reset),
+            "--tau",
+            "0.5",
+            "--fm-grace",
+            "2",
+            "--ad-grace",
+            "3",
+        ],
+    )
+    assert res_reset.exit_code == 0
+    assert "WARNING: NIC/driver reported" not in _strip_ansi(res_reset.output)
+    summary_reset = json.loads(out_reset.read_text(encoding="utf-8").splitlines()[-1])
+    assert summary_reset["nic_rx_dropped_delta"] == 0
+
+    # Case 2: sysfs unavailable (Windows / restricted container) -> None / N/A, no warning
+    monkeypatch.setattr("kitsune.features.live.read_interface_tx_packets", lambda _i: None)
+    monkeypatch.setattr("kitsune.features.live.read_interface_rx_dropped", lambda _i: None)
+
+    out_na = tmp_path / "na.ndjson"
+    res_na = runner.invoke(
+        app,
+        [
+            "live",
+            "-i",
+            "ens192",
+            "--format",
+            "ndjson",
+            "--out",
+            str(out_na),
+            "--tau",
+            "0.5",
+            "--fm-grace",
+            "2",
+            "--ad-grace",
+            "3",
+        ],
+    )
+    assert res_na.exit_code == 0
+    assert "WARNING: NIC/driver reported" not in _strip_ansi(res_na.output)
+    summary_na = json.loads(out_na.read_text(encoding="utf-8").splitlines()[-1])
+    assert summary_na["nic_rx_dropped_delta"] is None

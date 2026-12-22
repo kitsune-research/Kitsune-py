@@ -275,3 +275,82 @@ def test_format_cef_summary_severity_escalation() -> None:
         tx_delta=2,
     )
     assert "|KITSUNE-HEALTH-001|Kitsune Passive Sensor Audit Summary|6|" in tx_breach
+
+
+def test_summary_nic_rx_dropped_delta_ndjson_and_cef() -> None:
+    rec = build_ndjson_summary(
+        probe_id="lab-kitsune-01",
+        interface="ens192",
+        frames_ingested=4686,
+        alerts_flagged=0,
+        max_rmse=0.12,
+        tau=0.25,
+        mu_log=-2.5,
+        raw_sigma_log=0.15,
+        effective_sigma_log=0.15,
+        min_sigma_log=0.05,
+        low_variance=False,
+        kernel_pkts=4686,
+        kernel_drops=0,
+        nic_rx_dropped_delta=2,
+        tx_delta=0,
+        elapsed_sec=300.0,
+        effective_fps=15.62,
+        timestamp=1700000000.0,
+    )
+    assert rec["nic_rx_dropped_delta"] == 2
+    assert rec["kernel_drops"] == 0
+    assert rec["passive_silence_ok"] is True
+
+    edge_drop_cef = format_cef_summary(
+        probe_id="lab-kitsune-01",
+        interface="ens192",
+        frames_ingested=4686,
+        alerts_flagged=0,
+        max_rmse=0.12,
+        tau=0.25,
+        effective_sigma_log=0.15,
+        low_variance=False,
+        kernel_pkts=4686,
+        kernel_drops=0,
+        nic_rx_dropped_delta=2,
+        tx_delta=0,
+        timestamp=1700000000.0,
+    )
+    assert "|KITSUNE-HEALTH-001|Kitsune Passive Sensor Audit Summary|3|" in edge_drop_cef
+    assert "cs4=2 cs4Label=NicRxDroppedDelta" in edge_drop_cef
+
+    # Precedence: kernel_drops (4) and tx_delta (6) still override nic_rx_dropped_delta (3)
+    kernel_drop_cef = format_cef_summary(
+        probe_id="lab-kitsune-01",
+        interface="ens192",
+        frames_ingested=4686,
+        alerts_flagged=0,
+        max_rmse=0.12,
+        tau=0.25,
+        effective_sigma_log=0.15,
+        low_variance=False,
+        kernel_pkts=4686,
+        kernel_drops=5,
+        nic_rx_dropped_delta=2,
+        tx_delta=0,
+        timestamp=1700000000.0,
+    )
+    assert "|KITSUNE-HEALTH-001|Kitsune Passive Sensor Audit Summary|4|" in kernel_drop_cef
+
+    tx_breach_cef = format_cef_summary(
+        probe_id="lab-kitsune-01",
+        interface="ens192",
+        frames_ingested=4686,
+        alerts_flagged=0,
+        max_rmse=0.12,
+        tau=0.25,
+        effective_sigma_log=0.15,
+        low_variance=False,
+        kernel_pkts=4686,
+        kernel_drops=5,
+        nic_rx_dropped_delta=2,
+        tx_delta=1,
+        timestamp=1700000000.0,
+    )
+    assert "|KITSUNE-HEALTH-001|Kitsune Passive Sensor Audit Summary|6|" in tx_breach_cef

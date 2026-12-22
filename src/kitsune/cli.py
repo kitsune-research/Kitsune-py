@@ -657,6 +657,7 @@ def live_command(
     from kitsune.features.live import (
         AFPacketCapture,
         LiveKitsune,
+        read_interface_rx_dropped,
         read_interface_tx_packets,
     )
     from kitsune.siem import (
@@ -689,6 +690,7 @@ def live_command(
     cleaned_bpf = (bpf_filter or "").strip() or None
     total_grace = fm_grace + ad_grace
     tx_before = read_interface_tx_packets(interface)
+    rx_dropped_before = read_interface_rx_dropped(interface)
 
     console.print(
         Panel.fit(
@@ -748,6 +750,7 @@ def live_command(
     kernel_drops = 0
     bpf_insns = 0
     tx_delta_int: Optional[int] = None
+    nic_rx_dropped_delta_int: Optional[int] = None
     start_time = time.perf_counter()
 
     try:
@@ -922,6 +925,9 @@ def live_command(
         tx_after = read_interface_tx_packets(interface)
         if tx_before is not None and tx_after is not None:
             tx_delta_int = tx_after - tx_before
+        rx_dropped_after = read_interface_rx_dropped(interface)
+        if rx_dropped_before is not None and rx_dropped_after is not None:
+            nic_rx_dropped_delta_int = max(0, rx_dropped_after - rx_dropped_before)
 
         if f_out is not None:
             elapsed_close = time.perf_counter() - start_time
@@ -941,6 +947,7 @@ def live_command(
                     low_variance=low_variance_baseline,
                     kernel_pkts=kernel_pkts,
                     kernel_drops=kernel_drops,
+                    nic_rx_dropped_delta=nic_rx_dropped_delta_int,
                     tx_delta=tx_delta_int,
                     elapsed_sec=elapsed_close,
                     effective_fps=fps_close,
@@ -959,6 +966,7 @@ def live_command(
                         low_variance=low_variance_baseline,
                         kernel_pkts=kernel_pkts,
                         kernel_drops=kernel_drops,
+                        nic_rx_dropped_delta=nic_rx_dropped_delta_int,
                         tx_delta=tx_delta_int,
                     )
                     + "\n"
@@ -994,7 +1002,13 @@ def live_command(
         summary.add_row("Kernel BPF Filter", bpf_cell)
     summary.add_row("Frames Ingested (User-space)", f"{count:,}")
     summary.add_row("Effective Throughput", f"{final_fps:.1f} pkt/s ({elapsed_total:.2f}s)")
+    nic_rx_dropped_str = (
+        f"{nic_rx_dropped_delta_int:,} pkts"
+        if nic_rx_dropped_delta_int is not None
+        else "N/A"
+    )
     summary.add_row("Kernel RX / Drops (PACKET_STATISTICS)", f"{kernel_pkts:,} / {kernel_drops:,}")
+    summary.add_row("NIC RX Dropped (sysfs)", nic_rx_dropped_str)
     summary.add_row("Passive Silence Audit (TX Delta)", f"{tx_delta} pkts")
     summary.add_row("Calibrated Threshold (tau)", f"{tau:.4f}" if tau is not None else "Not reached")
     if raw_sigma_log is not None and effective_sigma_log is not None:
@@ -1007,6 +1021,17 @@ def live_command(
     summary.add_row("Peak Post-Grace RMSE", f"{max_rmse:.4f}")
     summary.add_row("Anomalies Flagged (> tau)", f"{alert_count:,}")
     console.print(summary)
+
+    if (
+        nic_rx_dropped_delta_int is not None
+        and nic_rx_dropped_delta_int > 0
+        and kernel_drops == 0
+    ):
+        console.print(
+            f"[yellow][!] WARNING: NIC/driver reported {nic_rx_dropped_delta_int:,} rx_dropped packets "
+            "(sysfs) while AF_PACKET kernel_drops=0. Inspect NIC ring buffers (ethtool -g/-S), "
+            "vSwitch/SPAN trunk config, or L2/802.1Q edge drops.[/yellow]"
+        )
 
     if out_file is not None:
         console.print(f"[dim]• Telemetry saved :[/dim] [cyan]{out_file.resolve()}[/cyan]\n")

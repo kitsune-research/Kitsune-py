@@ -61,20 +61,20 @@ Before enumerating friction points, the following core invariants passed under r
 
 ## 3. Prioritized Engineering Backlog
 
-| ID | Priority | Component | Actionable Change | Definition of Done (DoD) |
-| :--- | :---: | :--- | :--- | :--- |
-| **`BK-4B-01`** | **P0** | `deploy/kitsune-sensor.service` | Add `AF_NETLINK` to `RestrictAddressFamilies`, standardize `--format ndjson --out`, and provide a quoted `--bpf` example for `802.1Q` + Modbus/TCP. | Service starts cleanly on Debian 13 with `systemctl start` and passes `systemd-analyze verify`. |
-| **`BK-4B-02`** | **P0** | `docs/DOC-OPS-KITSUNE-FIELD-01.md` | Add field troubleshooting notes: ESXi `vmnic` vSwitch binding check, L2/STP SPAN noise filtering, and `kernel_drops` vs. `nic_rx_dropped` interpretation. | Runbook updated and cross-referenced from `README.md` and `CHANGELOG.md`. |
-| **`BK-4B-03`** | **P1** | `scripts/soak_telemetry.py` | Append `soak_summary` as the final JSON line in `--out` NDJSON (in addition to `stdout`) so the artifact is self-contained under `SHA256SUMS`. | Unit/smoke test confirms `tail -n 1 <out>.ndjson` contains `"record_type": "soak_summary"`. |
-| **`BK-4B-04`** | **P1** | `scripts/soak_telemetry.py` | Add `--warmup-sec` (default `60` or `120`) to compute `steady_state_rss_slope_kb_per_hour` separately from cold-start allocation. | Summary reports both `peak_hwm_mb` and steady-state slope without false-positive leak alarms. |
-| **`BK-4B-05`** | **P2** | `src/kitsune/cli.py` | Ensure `kitsune live --help` explicitly shows quoted `--bpf` examples (`"(tcp port 502) or (vlan and tcp port 502)"`) and clarifies `--format` / `--out` usage. | `kitsune live --help` verified in local + CI (Linux & Windows `cp1252`, `NO_COLOR=1`). |
-| **`BK-4B-06`** | **P2** | `src/kitsune/features/live.py` | Consider optional warning/note in `session_summary` if `nic_rx_dropped_delta` exceeds `0` while `kernel_drops == 0` to surface hypervisor edge drops automatically. | Deterministic unit test with mocked sysfs counters; zero new dependencies. |
+| ID | Priority | Status | Component | Actionable Change | Definition of Done (DoD) |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| **`BK-4B-01`** | **P0** | Closed (`v0.6.0`) | `deploy/kitsune-sensor.service` | Add `AF_NETLINK` to `RestrictAddressFamilies`, standardize `--format ndjson --out`, and provide a quoted `--bpf` example for `802.1Q` + Modbus/TCP. | Service starts cleanly on Debian 13 with `systemctl start` and passes `systemd-analyze verify`. |
+| **`BK-4B-02`** | **P0** | Closed (`v0.6.0`) | `docs/DOC-OPS-KITSUNE-FIELD-01.md` | Add field troubleshooting notes: ESXi `vmnic` vSwitch binding check, L2/STP SPAN noise filtering, and `kernel_drops` vs. `nic_rx_dropped` interpretation. | Runbook updated and cross-referenced from `README.md` and `CHANGELOG.md`. |
+| **`BK-4B-03`** | **P1** | Closed (`v0.6.0`) | `scripts/soak_telemetry.py` | Append `soak_summary` as the final JSON line in `--out` NDJSON (in addition to `stdout`) so the artifact is self-contained under `SHA256SUMS`. | Unit/smoke test confirms `tail -n 1 <out>.ndjson` contains `"record_type": "soak_summary"`. |
+| **`BK-4B-04`** | **P1** | Closed (`v0.6.0`) | `scripts/soak_telemetry.py` | Add `--warmup-sec` (default `60` or `120`) to compute `steady_state_rss_slope_kb_per_hour` separately from cold-start allocation. | Summary reports both `peak_hwm_mb` and steady-state slope without false-positive leak alarms. |
+| **`BK-4B-05`** | **P2** | Closed (`v0.6.0`) | `src/kitsune/cli.py` | Ensure `kitsune live --help` explicitly shows quoted `--bpf` examples (`"(tcp port 502) or (vlan and tcp port 502)"`) and clarifies `--format` / `--out` usage. | `kitsune live --help` verified in local + CI (Linux & Windows `cp1252`, `NO_COLOR=1`). |
+| **`BK-4B-06`** | **P2** | Closed (`main`) | `src/kitsune/features/live.py`, `siem.py`, `cli.py` | Expose `nic_rx_dropped_delta` from sysfs in `session_summary` (`NDJSON` + `CEF cs4`, severity `3`) and warn in CLI when `nic_rx_dropped_delta > 0` with `kernel_drops == 0`. | Portable unit + CLI tests with mocked sysfs counters (`69/69` green); zero new dependencies. |
 
 ---
 
 ## 4. Deferred Validation (Next Hardware Campaign)
 
-The following tests are intentionally deferred to the next lab cycle and **do not block** Block 4B closure:
+The following hardware tests are **parked indefinitely** while physical rack hardware remains in cold storage and active development focuses on Session 5 (`kitsune sanitize` and unattended *PCAP-as-a-Service* in GCP `europe-southwest1`). They will only be resumed if a 24/7 continuous appliance pilot requires extended hardware qualification:
 
 1. **Extended Soak Test (1–2 hours):** Run `soak_telemetry.py` with `--duration 3600` (or `7200`) once `BK-4B-03` and `BK-4B-04` are implemented to mathematically confirm zero steady-state RSS drift beyond the `~161.4 MiB` plateau.
 2. **Negative cBPF Verification:** Inject non-matching traffic (ICMP / UDP / non-502 TCP) over `eth0` while `--bpf "(tcp port 502) or (vlan and tcp port 502)"` is active to verify `frames_ingested == 0` despite `ens192` RX incrementing.

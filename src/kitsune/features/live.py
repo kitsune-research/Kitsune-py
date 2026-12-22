@@ -127,13 +127,37 @@ def parse_ethernet_frame(frame: bytes, timestamp: float) -> Optional[ParsedPacke
     )
 
 
-def read_interface_tx_packets(interface: str) -> Optional[int]:
-    """Reads kernel TX packet counter from sysfs to audit strict passive silence."""
-    sysfs_path = Path(f"/sys/class/net/{interface}/statistics/tx_packets")
+def _read_interface_sysfs_counter(
+    interface: str,
+    counter: str,
+    sysfs_root: Optional[Path] = None,
+) -> Optional[int]:
+    """Reads a numeric interface statistics counter from Linux sysfs safely."""
+    sysfs_path = (
+        Path(f"/sys/class/net/{interface}/statistics/{counter}")
+        if sysfs_root is None
+        else sysfs_root / interface / "statistics" / counter
+    )
     try:
         return int(sysfs_path.read_text(encoding="utf-8").strip())
-    except OSError:
+    except (OSError, ValueError):
         return None
+
+
+def read_interface_tx_packets(
+    interface: str,
+    sysfs_root: Optional[Path] = None,
+) -> Optional[int]:
+    """Reads kernel TX packet counter from sysfs to audit strict passive silence."""
+    return _read_interface_sysfs_counter(interface, "tx_packets", sysfs_root=sysfs_root)
+
+
+def read_interface_rx_dropped(
+    interface: str,
+    sysfs_root: Optional[Path] = None,
+) -> Optional[int]:
+    """Reads NIC/driver RX dropped counter from sysfs to surface edge/vSwitch drops."""
+    return _read_interface_sysfs_counter(interface, "rx_dropped", sysfs_root=sysfs_root)
 
 
 class AFPacketCapture:

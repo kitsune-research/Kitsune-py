@@ -161,6 +161,7 @@ def build_ndjson_summary(
     elapsed_sec: float,
     effective_fps: float,
     timestamp: Optional[float] = None,
+    nic_rx_dropped_delta: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Builds the closing passive-silence & sensor health summary record."""
     ts = time.time() if timestamp is None else timestamp
@@ -182,6 +183,7 @@ def build_ndjson_summary(
         "low_variance": low_variance,
         "kernel_pkts": kernel_pkts,
         "kernel_drops": kernel_drops,
+        "nic_rx_dropped_delta": nic_rx_dropped_delta,
         "tx_delta": tx_delta,
         "passive_silence_ok": (tx_delta == 0) if tx_delta is not None else None,
         "elapsed_sec": round(elapsed_sec, 6),
@@ -282,6 +284,7 @@ def format_cef_summary(
     tx_delta: Optional[int],
     timestamp: Optional[float] = None,
     device_version: Optional[str] = None,
+    nic_rx_dropped_delta: Optional[int] = None,
 ) -> str:
     """Formats a closing passive sensor health & silence audit event in CEF v0."""
     ver = device_version or _get_device_version()
@@ -291,6 +294,8 @@ def format_cef_summary(
         severity = 6
     elif kernel_drops > 0:
         severity = 4
+    elif nic_rx_dropped_delta is not None and nic_rx_dropped_delta > 0:
+        severity = 3
     else:
         severity = 1
 
@@ -322,6 +327,8 @@ def format_cef_summary(
             "cs3Label=KernelRxPackets",
         ]
     )
+    if nic_rx_dropped_delta is not None:
+        ext.extend([f"cs4={nic_rx_dropped_delta}", "cs4Label=NicRxDroppedDelta"])
 
     header = (
         f"CEF:0|{_escape_cef_header(CEF_VENDOR)}|{_escape_cef_header(CEF_PRODUCT)}|"
