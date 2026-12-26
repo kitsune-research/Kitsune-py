@@ -1036,6 +1036,125 @@ def live_command(
     if out_file is not None:
         console.print(f"[dim]• Telemetry saved :[/dim] [cyan]{out_file.resolve()}[/cyan]\n")
 
+# =====================================================================
+# SUBCOMANDO: kitsune sanitize
+# =====================================================================
+@app.command(name="sanitize")
+def sanitize_command(
+    input_pcap: Path = typer.Argument(
+        ...,
+        exists=True,
+        readable=True,
+        dir_okay=False,
+        help="Source classic PCAP file to anonymize (Ethernet linktype).",
+    ),
+    output_pcap: Path = typer.Option(
+        ...,
+        "--out",
+        "-o",
+        help="Destination path for the anonymized PCAP file.",
+    ),
+    seed: Optional[str] = typer.Option(
+        None,
+        "--seed",
+        help="Deterministic session seed (if omitted, a 256-bit CSPRNG key is generated).",
+    ),
+    preserve_oui: bool = typer.Option(
+        True,
+        "--preserve-oui/--anonymize-oui",
+        help="Preserve IEEE OUI vendor prefix (first 3 MAC bytes) for OT asset visibility.",
+    ),
+    manifest: Optional[Path] = typer.Option(
+        None,
+        "--manifest",
+        help="Write an auditable JSON chain-of-custody manifest (SHA-256 and counts, no reverse map).",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        "-f",
+        help="Overwrite output PCAP if it already exists.",
+    ),
+) -> None:
+    """Anonymize IPv4 (prefix-preserving) and MAC addresses in a PCAP stream."""
+    from datetime import datetime, timezone
+    from kitsune.sanitize import sanitize_pcap
+
+    src_resolved = input_pcap.resolve()
+    dst_resolved = output_pcap.resolve()
+
+    if src_resolved == dst_resolved:
+        console.print("[red][!] Error: input and output PCAP paths must differ.[/red]")
+        raise typer.Exit(code=2)
+
+    if output_pcap.exists() and not force:
+        console.print(
+            f"[red][!] Error: output file '{output_pcap}' already exists. "
+            "Use --force to overwrite.[/red]"
+        )
+        raise typer.Exit(code=2)
+
+    t0 = time.perf_counter()
+    try:
+        stats = sanitize_pcap(
+            input_pcap,
+            output_pcap,
+            seed=seed,
+            preserve_oui=preserve_oui,
+        )
+    except ValueError as exc:
+        console.print(f"[red][!] Sanitization failed: {exc}[/red]")
+        raise typer.Exit(code=2)
+
+    elapsed = time.perf_counter() - t0
+
+    if manifest is not None:
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": "1.0",
+            "tool": "kitsune sanitize",
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "input_file": input_pcap.name,
+            "output_file": output_pcap.name,
+            "input_sha256": stats.input_sha256,
+            "output_sha256": stats.output_sha256,
+            "packets_processed": stats.packets_processed,
+            "unique_ipv4": stats.unique_ipv4,
+            "unique_mac": stats.unique_mac,
+            "preserve_oui": preserve_oui,
+            "seed_mode": "deterministic" if seed is not None else "ephemeral_csprng",
+            "reversibility": (
+                "deterministic_with_seed" if seed is not None else "irreversible_ephemeral"
+            ),
+        }
+        manifest.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    summary = Table(
+        title="Kitsune PCAP Sanitization Audit",
+        show_header=True,
+        header_style="bold cyan",
+    )
+    summary.add_column("Metric", style="bold")
+    summary.add_column("Value")
+    summary.add_row("Packets Processed", f"{stats.packets_processed:,}")
+    summary.add_row("Unique IPv4 Anonymized", f"{stats.unique_ipv4:,}")
+    summary.add_row("Unique MAC Anonymized", f"{stats.unique_mac:,}")
+    summary.add_row("IEEE OUI Preservation", "Enabled" if preserve_oui else "Disabled")
+    summary.add_row(
+        "Key Mode",
+        "Deterministic (user seed)" if seed is not None else "Ephemeral CSPRNG (256-bit)",
+    )
+    summary.add_row("Input SHA-256", stats.input_sha256)
+    summary.add_row("Output SHA-256", stats.output_sha256)
+    summary.add_row("Elapsed Time", f"{elapsed:.3f} s")
+    console.print(summary)
+
+    console.print(f"[green][✓] Anonymized PCAP saved:[/green] [cyan]{dst_resolved}[/cyan]")
+    if manifest is not None:
+        console.print(
+            f"[green][✓] Audit manifest saved :[/green] [cyan]{manifest.resolve()}[/cyan]\n"
+        )
+
 def _render_plot(
     scores: list[float],
     tau: float,
