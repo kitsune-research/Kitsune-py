@@ -11,15 +11,44 @@ if use_extrapolation:
         cmd = "python setup.py build_ext --inplace"
         subprocess.call(cmd,shell=True)
 #Import dependencies
-import kitsune.features.netstat as ns
 import csv
 from decimal import Decimal
-import numpy as np
-print("Importing Scapy Library")
-from scapy.all import *
-import os.path
+from functools import lru_cache
 import platform
-import subprocess
+import sys
+from typing import Any, NamedTuple
+
+import numpy as np
+import kitsune.features.netstat as ns
+
+
+class _ScapyBackend(NamedTuple):
+    rdpcap: Any
+    IP: Any
+    IPv6: Any
+    TCP: Any
+    UDP: Any
+    ARP: Any
+    ICMP: Any
+
+
+@lru_cache(maxsize=1)
+def _load_scapy() -> _ScapyBackend:
+    """Lazily import only the Scapy layers required for offline PCAP fallback."""
+    from scapy.layers.inet import ICMP, IP, TCP, UDP
+    from scapy.layers.inet6 import IPv6
+    from scapy.layers.l2 import ARP
+    from scapy.utils import rdpcap
+
+    return _ScapyBackend(
+        rdpcap=rdpcap,
+        IP=IP,
+        IPv6=IPv6,
+        TCP=TCP,
+        UDP=UDP,
+        ARP=ARP,
+        ICMP=ICMP,
+    )
 
 
 #Extracts Kitsune features from given pcap file one packet at a time using "get_next_vector()"
@@ -33,6 +62,7 @@ class FE:
         self.curPacketIndx = 0
         self.tsvin = None #used for parsing TSV file
         self.scapyin = None #used for parsing pcap with scapy
+        self._scapy: _ScapyBackend | None = None
         self._t0_epoch: Decimal | None = None  # relative epoch anchor (avoids float64 ULP drift)
 
         ### Prep pcap ##
@@ -106,7 +136,8 @@ class FE:
 
         else: # scapy
             print("Reading PCAP file via Scapy...")
-            self.scapyin = rdpcap(self.path)
+            self._scapy = _load_scapy()
+            self.scapyin = self._scapy.rdpcap(self.path)
             self.limit = len(self.scapyin)
             print("Loaded " + str(len(self.scapyin)) + " Packets.")
 
@@ -172,28 +203,29 @@ class FE:
                     dstIP = row[3]  # dst MAC
 
         elif self.parse_type == "scapy":
+            scapy = self._scapy if self._scapy is not None else _load_scapy()
             packet = self.scapyin[self.curPacketIndx]
             IPtype = np.nan
             timestamp = packet.time
             framelen = len(packet)
-            if packet.haslayer(IP):  # IPv4
-                srcIP = packet[IP].src
-                dstIP = packet[IP].dst
+            if packet.haslayer(scapy.IP):  # IPv4
+                srcIP = packet[scapy.IP].src
+                dstIP = packet[scapy.IP].dst
                 IPtype = 0
-            elif packet.haslayer(IPv6):  # ipv6
-                srcIP = packet[IPv6].src
-                dstIP = packet[IPv6].dst
+            elif packet.haslayer(scapy.IPv6):  # ipv6
+                srcIP = packet[scapy.IPv6].src
+                dstIP = packet[scapy.IPv6].dst
                 IPtype = 1
             else:
                 srcIP = ''
                 dstIP = ''
 
-            if packet.haslayer(TCP):
-                srcproto = str(packet[TCP].sport)
-                dstproto = str(packet[TCP].dport)
-            elif packet.haslayer(UDP):
-                srcproto = str(packet[UDP].sport)
-                dstproto = str(packet[UDP].dport)
+            if packet.haslayer(scapy.TCP):
+                srcproto = str(packet[scapy.TCP].sport)
+                dstproto = str(packet[scapy.TCP].dport)
+            elif packet.haslayer(scapy.UDP):
+                srcproto = str(packet[scapy.UDP].sport)
+                dstproto = str(packet[scapy.UDP].dport)
             else:
                 srcproto = ''
                 dstproto = ''
@@ -201,13 +233,13 @@ class FE:
             srcMAC = packet.src
             dstMAC = packet.dst
             if srcproto == '':  # it's a L2/L1 level protocol
-                if packet.haslayer(ARP):  # is ARP
+                if packet.haslayer(scapy.ARP):  # is ARP
                     srcproto = 'arp'
                     dstproto = 'arp'
-                    srcIP = packet[ARP].psrc  # src IP (ARP)
-                    dstIP = packet[ARP].pdst  # dst IP (ARP)
+                    srcIP = packet[scapy.ARP].psrc  # src IP (ARP)
+                    dstIP = packet[scapy.ARP].pdst  # dst IP (ARP)
                     IPtype = 0
-                elif packet.haslayer(ICMP):  # is ICMP
+                elif packet.haslayer(scapy.ICMP):  # is ICMP
                     srcproto = 'icmp'
                     dstproto = 'icmp'
                     IPtype = 0
