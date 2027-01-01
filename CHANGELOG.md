@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added an explicit CLI warning in `kitsune live` when `nic_rx_dropped_delta > 0` while `kernel_drops == 0` to surface hypervisor/NIC/vSwitch edge drops automatically (`69` deterministic tests).
 - **Local PCAP Sanitizer Specification (`docs/SPEC-SANITIZE-01.md`):**
   - Published the formal `v0.7.0` design specification for `kitsune sanitize` aligned with IETF RFC 6235/6598, IEEE 802 LAA, ISO/IEC 20889/27037, NIST SP 800-86, GDPR/ENISA, and NIS2/IEC 62443, defining exact `AfterImage`/`KitNET` RMSE invariance criteria and *fail-closed* `leak_check` verification.
+- **Deterministic Test Matrix Catalog (`docs/TEST-MATRIX.md`, PRs #7 & #9):**
+  - Published the full deterministic audit matrix covering **91** tests across **21** modules (`6/6` CI jobs on `ubuntu-24.04` and `windows-latest`, Python `3.10–3.12`), documenting invariants across core math, offline extraction, live `AF_PACKET`/cBPF, SIEM/thresholding, and `SPEC-SANITIZE-01`.
+
+### Changed
+- **Lazy Scapy Fallback in Offline Extractor (`src/kitsune/features/extractor.py`, PR #6):**
+  - Deferred `scapy` layer imports strictly to the PCAP fallback path (`tests/test_extractor_lazy_scapy.py`), keeping `extractor`, `engine`, and `cli` imports lightweight and silent when running with `tshark` or `.tsv` inputs.
+
+### Fixed
+- **Safe `tshark` Stdin Streaming (`src/kitsune/features/extractor.py`, PR #8):**
+  - Replaced `shell=True` file-path invocation with `tshark -r -` over binary `stdin` (`shell=False`), safely handling paths with spaces or shell metacharacters, eliminating AppArmor file-access denials, validating `returncode`, and cleaning up partial or empty `.tsv` outputs on failure (`tests/test_extractor_tshark.py`).
+- **Sub-Microsecond Relative Epoch Normalization (`src/kitsune/features/extractor.py`, PR #5):**
+  - Normalized packet timestamps relative to `t0` using exact `Decimal` arithmetic (`tests/test_extractor_epoch.py`), eliminating `float64` precision drift on absolute Unix epochs and preserving bit-exact `KitNET` RMSE invariance (`max_abs_diff = 0.000e+00`, `pearson_r = 1.0`) across timestamp-shifted sanitized traces.
 
 ---
 
