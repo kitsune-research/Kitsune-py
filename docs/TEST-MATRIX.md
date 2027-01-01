@@ -1,7 +1,7 @@
 # Kitsune-py — Deterministic Test Matrix
 
 - **Baseline commit:** `10c92eb` (`main` post-PR #4, PR #5, PR #6)
-- **Total collected cases:** **88** deterministic tests across **20** test modules (`uv run pytest tests/ -q`)
+- **Total collected cases:** **91** deterministic tests across **21** test modules (`uv run pytest tests/ -q`)
 - **CI matrix:** `6/6` jobs — Python `3.10`, `3.11`, `3.12` on `ubuntu-24.04` and `windows-latest` (`NO_COLOR=1`, `TERM=dumb`)
 - **Execution invariant:** Zero external network traffic, zero live root privileges required, deterministic under `uv sync --locked`.
 
@@ -12,12 +12,12 @@
 | Domain | Modules | Collected Cases | Primary Guarantee |
 | :--- | :---: | :---: | :--- |
 | 1. NDSS 2018 Mathematical Core & Memory Bounds | 5 | 13 | $\mathbb{R}^{100}$ AfterImage decay, `corClust` $m \le 10$, KitNET online SGD & $\mathcal{O}(1)$ pruning |
-| 2. Offline Extractor (`extractor.py` / `engine.py`) | 2 | 7 | Sub-µs `Decimal` relative epoch invariance & lazy Scapy backend loading |
+| 2. Offline Extractor (`extractor.py` / `engine.py`) | 3 | 10 | Sub-µs `Decimal` relative epoch invariance, lazy Scapy backend loading & safe `tshark` stdin streaming |
 | 3. Live Passive Capture (`AF_PACKET`) & Kernel cBPF | 3 | 15 | Zero-TX passive telemetry, `802.1Q`/L2 parsing, `SO_ATTACH_FILTER` before `bind()` |
 | 4. Thresholding, ROC Metrics, SIEM & Soak Telemetry | 5 | 27 | Log-normal $\tau$, `--min-sigma-log` floor, `NDJSON v1.0`/`CEF:0`, steady-state RSS slope |
 | 5. OT PCAP/PCAPNG Sanitizer (`SPEC-SANITIZE-01`) | 2 | 12 | DoD 1–7 (RFC 6598/LAA, Modbus 502, leak fail-closed, RMSE invariance, PCAPNG stripping) |
 | 6. CLI Contracts & Windows/Linux Portability | 3 | 14 | `kitsune run`/`eval`/`live` flags, `cp1252` console safety & dual entrypoints |
-| **Total** | **20** | **88** | **Full offline + live + compliance regression coverage** |
+| **Total** | **21** | **91** | **Full offline + live + compliance regression coverage** |
 
 ---
 
@@ -58,7 +58,7 @@
 
 ---
 
-## 2. Offline Extractor (`extractor.py` / `engine.py`) (7 cases)
+## 2. Offline Extractor (`extractor.py` / `engine.py`) (10 cases)
 
 ### `tests/test_extractor_epoch.py` (4)
 | Test Case | Invariant / Behavior Verified |
@@ -76,6 +76,13 @@
 | `test_scapy_lazy_backend_parses_all_supported_layers` | Lazy Scapy fallback loads `IP`/`IPv6`/`TCP`/`UDP`/`ARP`/`ICMP` and emits $\mathbb{R}^{100}$ vectors. |
 
 ---
+
+### `tests/test_extractor_tshark.py` (3)
+| Test | Verifies |
+| :--- | :--- |
+| `test_pcap2tsv_uses_stdin_without_shell_and_handles_spaces` | Invokes `tshark -r -` with `shell=False` and binary `stdin`, safely handling spaces and shell metacharacters in file paths. |
+| `test_pcap2tsv_raises_and_cleans_up_on_nonzero_exit` | Raises `RuntimeError` with `stderr` and deletes partial `.tsv` when `tshark` exits non-zero (e.g., AppArmor denial). |
+| `test_pcap2tsv_raises_and_cleans_up_on_empty_output` | Fails fast with `RuntimeError` and removes empty `.tsv` instead of raising an opaque `StopIteration`. |
 
 ## 3. Live Passive Capture (`AF_PACKET`) & Kernel cBPF (15 cases)
 
