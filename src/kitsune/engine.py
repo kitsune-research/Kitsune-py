@@ -1,4 +1,6 @@
-from kitsune.features.extractor import *
+from __future__ import annotations
+
+from kitsune.features.extractor import FE
 from kitsune.model.kitnet import KitNET
 
 # MIT License
