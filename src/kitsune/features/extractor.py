@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 #Check if cython code has been compiled
 import os
 import subprocess
@@ -11,6 +13,7 @@ if use_extrapolation:
 #Import dependencies
 import kitsune.features.netstat as ns
 import csv
+from decimal import Decimal
 import numpy as np
 print("Importing Scapy Library")
 from scapy.all import *
@@ -30,6 +33,7 @@ class FE:
         self.curPacketIndx = 0
         self.tsvin = None #used for parsing TSV file
         self.scapyin = None #used for parsing pcap with scapy
+        self._t0_epoch: Decimal | None = None  # relative epoch anchor (avoids float64 ULP drift)
 
         ### Prep pcap ##
         self.__prep__()
@@ -105,6 +109,25 @@ class FE:
             self.scapyin = rdpcap(self.path)
             self.limit = len(self.scapyin)
             print("Loaded " + str(len(self.scapyin)) + " Packets.")
+
+    def _to_relative_timestamp(self, raw_timestamp: str | Decimal | float | int) -> float:
+        """Convert an absolute epoch timestamp to seconds relative to the first packet.
+
+        Subtracting t0 in Decimal avoids IEEE 754 float64 precision loss (~238 ns ULP
+        at modern Unix epochs ~1.7e9 s) before handing the value to AfterImage.
+        """
+        if isinstance(raw_timestamp, str):
+            ts_dec = Decimal(raw_timestamp.strip())
+        elif type(raw_timestamp) is Decimal:
+            ts_dec = raw_timestamp
+        else:
+            # Preserves exact digits for Scapy EDecimal, int, and float inputs
+            ts_dec = Decimal(str(raw_timestamp))
+
+        if self._t0_epoch is None:
+            self._t0_epoch = ts_dec
+            return 0.0
+        return float(ts_dec - self._t0_epoch)
 
     def get_next_vector(self):
         if self.curPacketIndx == self.limit:
@@ -201,7 +224,7 @@ class FE:
         try:
             return self.nstat.updateGetStats(IPtype, srcMAC, dstMAC, srcIP, srcproto, dstIP, dstproto,
                                                  int(framelen),
-                                                 float(timestamp))
+                                                 self._to_relative_timestamp(timestamp))
         except Exception as e:
             print(e)
             return []
