@@ -264,10 +264,58 @@ class FE:
 
     def pcap2tsv_with_tshark(self):
         print('Parsing with tshark...')
-        fields = "-e frame.time_epoch -e frame.len -e eth.src -e eth.dst -e ip.src -e ip.dst -e tcp.srcport -e tcp.dstport -e udp.srcport -e udp.dstport -e icmp.type -e icmp.code -e arp.opcode -e arp.src.hw_mac -e arp.src.proto_ipv4 -e arp.dst.hw_mac -e arp.dst.proto_ipv4 -e ipv6.src -e ipv6.dst"
-        cmd =  '"' + self._tshark + '" -r '+ self.path +' -T fields '+ fields +' -E header=y -E occurrence=f > '+self.path+".tsv"
-        subprocess.call(cmd,shell=True)
-        print("tshark parsing complete. File saved as: "+self.path +".tsv")
+        tsv_path = self.path + ".tsv"
+        cmd = [
+            self._tshark,
+            "-r",
+            "-",
+            "-T",
+            "fields",
+            "-e", "frame.time_epoch",
+            "-e", "frame.len",
+            "-e", "eth.src",
+            "-e", "eth.dst",
+            "-e", "ip.src",
+            "-e", "ip.dst",
+            "-e", "tcp.srcport",
+            "-e", "tcp.dstport",
+            "-e", "udp.srcport",
+            "-e", "udp.dstport",
+            "-e", "icmp.type",
+            "-e", "icmp.code",
+            "-e", "arp.opcode",
+            "-e", "arp.src.hw_mac",
+            "-e", "arp.src.proto_ipv4",
+            "-e", "arp.dst.hw_mac",
+            "-e", "arp.dst.proto_ipv4",
+            "-e", "ipv6.src",
+            "-e", "ipv6.dst",
+            "-E", "header=y",
+            "-E", "occurrence=f",
+        ]
+        try:
+            with open(self.path, "rb") as fin, open(tsv_path, "wb") as fout:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=fin,
+                    stdout=fout,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+        except OSError:
+            if os.path.exists(tsv_path):
+                os.remove(tsv_path)
+            raise
+
+        if proc.returncode != 0 or not os.path.exists(tsv_path) or os.path.getsize(tsv_path) == 0:
+            stderr_msg = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+            if os.path.exists(tsv_path):
+                os.remove(tsv_path)
+            raise RuntimeError(
+                f"tshark failed (exit {proc.returncode}) while parsing {self.path!r}: "
+                f"{stderr_msg or 'empty TSV output'}"
+            )
+        print("tshark parsing complete. File saved as: " + tsv_path)
 
     def get_num_features(self):
         return len(self.nstat.getNetStatHeaders())
